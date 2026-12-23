@@ -746,22 +746,46 @@
 
           cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
           cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
-          cv.Canny(blurred, edges, 45, 140);
+          // Dark-border detector: adaptive threshold isolates the black MTG card border against any table surface
+          cv.adaptiveThreshold(blurred, edges, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 15, 6);
+          const kClose = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
+          cv.morphologyEx(edges, edges, cv.MORPH_CLOSE, kClose);
+          kClose.delete();
           cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
 
           let bestQuad = null;
-          let maxArea = detW * detH * 0.08; // Ignore tiny noise; card must be at least 8% of frame
+          let bestScore = 0;
+          const minArea = detW * detH * 0.06; // Ignore tiny noise; card must be at least 6% of frame
+          const MTG_ASPECT = 63 / 88; // ~0.716
+
           for (let i = 0; i < contours.size(); i++) {
             const cnt = contours.get(i);
             const area = cv.contourArea(cnt);
-            if (area > maxArea) {
+            if (area > minArea) {
               const peri = cv.arcLength(cnt, true);
               const approx = new cv.Mat();
               cv.approxPolyDP(cnt, approx, 0.03 * peri, true);
-              if (approx.rows === 4) {
-                if (bestQuad) bestQuad.delete();
-                bestQuad = approx;
-                maxArea = area;
+              if (approx.rows === 4 && cv.isContourConvex(approx)) {
+                // Check card-shaped aspect ratio (allow portrait or landscape)
+                const rect = cv.minAreaRect(approx);
+                const rw = Math.min(rect.size.width, rect.size.height);
+                const rh = Math.max(rect.size.width, rect.size.height);
+                const aspect = rh > 0 ? rw / rh : 0;
+                const aspectErr = Math.abs(aspect - MTG_ASPECT);
+
+                if (aspectErr < 0.22) {
+                  // Favor large quads that closely match the 63:88 MTG card shape
+                  const score = area * (1 - aspectErr);
+                  if (score > bestScore) {
+                    if (bestQuad) bestQuad.delete();
+                    bestQuad = approx;
+                    bestScore = score;
+                  } else {
+                    approx.delete();
+                  }
+                } else {
+                  approx.delete();
+                }
               } else {
                 approx.delete();
               }
