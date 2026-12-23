@@ -115,12 +115,6 @@
       <div id="history-strip" class="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar min-h-[3.75rem] py-0.5">
         <div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>
       </div>
-      <button type="button" data-life-open class="shrink-0 grid grid-cols-2 gap-1 p-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-black tabular-nums transition" title="Open 4-Player Life & Commander Damage Tracker">
-        <span class="px-1.5 py-0.5 rounded bg-blue-600/25 text-blue-300" id="strip-life-A">40</span>
-        <span class="px-1.5 py-0.5 rounded bg-red-600/25 text-red-300" id="strip-life-B">40</span>
-        <span class="px-1.5 py-0.5 rounded bg-emerald-600/25 text-emerald-300" id="strip-life-C">40</span>
-        <span class="px-1.5 py-0.5 rounded bg-amber-600/25 text-amber-300" id="strip-life-D">40</span>
-      </button>
     </div>
 
     <!-- Quick Search + Token Print + DB Button -->
@@ -1058,12 +1052,26 @@
     }
 
     async function initFirebase() {
-      if (typeof __firebase_config === 'undefined') {
+      // Paste your own Firebase web app config below so all tablets sync on Netlify / GitHub Pages
+      const OWN_FIREBASE_CONFIG = {
+        apiKey: "AIzaSyDIuobN934-fe9MMn-7BVZk6SJD5j5eCRI",
+        authDomain: "commanderlink-f0ee2.firebaseapp.com",
+        projectId: "commanderlink-f0ee2",
+        storageBucket: "commanderlink-f0ee2.firebasestorage.app",
+        messagingSenderId: "303512368677",
+        appId: "1:303512368677:web:9b960d4390bd6de4ec31cc"
+      };
+
+      let firebaseConfig = OWN_FIREBASE_CONFIG;
+      if (!firebaseConfig && typeof __firebase_config !== 'undefined') {
+        firebaseConfig = JSON.parse(__firebase_config);
+      }
+      if (!firebaseConfig) {
         connDot.className = 'w-2.5 h-2.5 rounded-full bg-zinc-500 shrink-0';
+        connDot.title = 'Offline mode (add Firebase config to sync across devices)';
         return;
       }
       try {
-        const firebaseConfig = JSON.parse(__firebase_config);
         const app = initializeApp(firebaseConfig);
         db = getFirestore(app);
         auth = getAuth(app);
