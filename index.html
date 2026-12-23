@@ -95,16 +95,6 @@
         ✕ Scan Next
       </button>
 
-      <!-- Optional Manual Focus Slider (auto-shown if camera supports focusDistance) -->
-      <div id="focus-ctrl" class="hidden absolute bottom-3 left-3 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-950/85 border border-zinc-700/80 backdrop-blur">
-        <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Focus</span>
-        <input id="focus-slider" type="range" min="0" max="1" step="0.02" value="0.5"
-          class="w-24 accent-emerald-400 cursor-pointer" />
-        <button id="focus-auto-btn" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600/20 text-emerald-300 border border-emerald-500/40">
-          AF
-        </button>
-      </div>
-
       <!-- Camera / Guide Zoom Slider -->
       <div id="zoom-ctrl" class="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 backdrop-blur">
         <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Zoom</span>
@@ -119,10 +109,10 @@
   <div id="toast" class="pointer-events-none fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-zinc-900/95 border border-zinc-700 text-xs font-semibold text-white shadow-2xl opacity-0 transition-opacity duration-200"></div>
 
   <!-- Synced History & Life Strip + Footer Controls -->
-  <footer class="shrink-0 flex flex-col gap-2 px-3 py-2 bg-zinc-900/95 border-t border-zinc-800 backdrop-blur z-20">
+  <footer class="shrink-0 flex flex-col gap-3 px-3 pt-2 pb-2.5 bg-zinc-900/95 border-t border-zinc-800 backdrop-blur z-20">
     <!-- History + Compact 4-Player Life Strip -->
-    <div class="flex items-center gap-2 min-w-0">
-      <div id="history-strip" class="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar min-h-[3.5rem] py-0.5">
+    <div class="flex items-center gap-2 min-w-0 -mt-1">
+      <div id="history-strip" class="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar min-h-[3.75rem] py-0.5">
         <div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>
       </div>
       <button type="button" data-life-open class="shrink-0 grid grid-cols-2 gap-1 p-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-black tabular-nums transition" title="Open 4-Player Life & Commander Damage Tracker">
@@ -135,17 +125,48 @@
 
     <!-- Quick Search + Token Print + DB Button -->
     <div class="flex items-center gap-2">
-      <form id="search-form" class="flex-1 flex items-center gap-1.5 min-w-0">
-        <input id="search-input" type="text" placeholder="Quick search card name…"
-          class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-700 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500" />
-        <button type="submit" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-xs font-bold text-white transition">
-          Go
-        </button>
-      </form>
-      <button id="token-print-btn" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-purple-700/80 hover:bg-purple-600 border border-purple-500/60 text-xs font-bold text-white transition" title="Tap to pair Netum NT-861 • Long-press to speak token name">
+      <div id="life-bar" class="flex-1 grid grid-cols-4 gap-1.5 min-w-0" title="Tap left to -1 • Tap right to +1 • Long-press for full Life & Commander Damage screen">
+        <!-- Player A -->
+        <div data-life-card="A" class="relative flex items-center justify-between rounded-xl bg-blue-950/70 border border-blue-500/50 overflow-hidden select-none h-12">
+          <button type="button" data-strip-delta="-1" data-player="A" class="w-1/2 h-full flex items-center justify-start pl-2 text-blue-300/70 active:bg-blue-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="A" class="w-1/2 h-full flex items-center justify-end pr-2 text-blue-300/70 active:bg-blue-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-blue-300/80">P1</span>
+            <span id="strip-life-A" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+        <!-- Player B -->
+        <div data-life-card="B" class="relative flex items-center justify-between rounded-xl bg-red-950/70 border border-red-500/50 overflow-hidden select-none h-12">
+          <button type="button" data-strip-delta="-1" data-player="B" class="w-1/2 h-full flex items-center justify-start pl-2 text-red-300/70 active:bg-red-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="B" class="w-1/2 h-full flex items-center justify-end pr-2 text-red-300/70 active:bg-red-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-red-300/80">P2</span>
+            <span id="strip-life-B" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+        <!-- Player C -->
+        <div data-life-card="C" class="relative flex items-center justify-between rounded-xl bg-emerald-950/70 border border-emerald-500/50 overflow-hidden select-none h-12">
+          <button type="button" data-strip-delta="-1" data-player="C" class="w-1/2 h-full flex items-center justify-start pl-2 text-emerald-300/70 active:bg-emerald-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="C" class="w-1/2 h-full flex items-center justify-end pr-2 text-emerald-300/70 active:bg-emerald-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-emerald-300/80">P3</span>
+            <span id="strip-life-C" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+        <!-- Player D -->
+        <div data-life-card="D" class="relative flex items-center justify-between rounded-xl bg-amber-950/70 border border-amber-500/50 overflow-hidden select-none h-12">
+          <button type="button" data-strip-delta="-1" data-player="D" class="w-1/2 h-full flex items-center justify-start pl-2 text-amber-300/70 active:bg-amber-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="D" class="w-1/2 h-full flex items-center justify-end pr-2 text-amber-300/70 active:bg-amber-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-amber-300/80">P4</span>
+            <span id="strip-life-D" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+      </div>
+      <button id="token-print-btn" type="button" class="shrink-0 h-12 px-3 rounded-xl bg-purple-700/80 hover:bg-purple-600 border border-purple-500/60 text-xs font-bold text-white transition" title="Tap to pair Netum NT-861 • Long-press to speak token name">
         🖨️ Token
       </button>
-      <button id="open-db-btn" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
+      <button id="open-db-btn" type="button" class="shrink-0 h-12 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
         DB (<span id="db-count-badge">0</span>)
       </button>
     </div>
@@ -289,16 +310,11 @@
     const mainCardImg = document.getElementById('main-card-img');
     const castBadge = document.getElementById('cast-badge');
     const clearCardBtn = document.getElementById('clear-card-btn');
-    const focusCtrl = document.getElementById('focus-ctrl');
-    const focusSlider = document.getElementById('focus-slider');
-    const focusAutoBtn = document.getElementById('focus-auto-btn');
     const zoomSlider = document.getElementById('zoom-slider');
     const zoomVal = document.getElementById('zoom-val');
     const toastEl = document.getElementById('toast');
 
     const historyStrip = document.getElementById('history-strip');
-    const searchForm = document.getElementById('search-form');
-    const searchInput = document.getElementById('search-input');
     const openDbBtn = document.getElementById('open-db-btn');
     const dbCountBadge = document.getElementById('db-count-badge');
     const tokenPrintBtn = document.getElementById('token-print-btn');
@@ -606,18 +622,6 @@
             await cameraTrack.applyConstraints({ advanced: [adv] }).catch(() => {});
           }
 
-          // Show manual focus slider if device exposes focusDistance
-          if (caps.focusDistance && typeof caps.focusDistance.min === 'number' && typeof caps.focusDistance.max === 'number') {
-            focusSlider.min = caps.focusDistance.min;
-            focusSlider.max = caps.focusDistance.max;
-            focusSlider.step = caps.focusDistance.step || ((caps.focusDistance.max - caps.focusDistance.min) / 50);
-            const cur = cameraTrack.getSettings().focusDistance;
-            focusSlider.value = typeof cur === 'number' ? cur : (caps.focusDistance.min + caps.focusDistance.max) / 2;
-            focusCtrl.classList.remove('hidden');
-          } else {
-            focusCtrl.classList.add('hidden');
-          }
-
           // Configure hardware zoom slider if supported; otherwise fall back to digital zoom
           if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
             hasHardwareZoom = true;
@@ -645,29 +649,6 @@
         statusPill.textContent = 'Camera unavailable';
       }
     }
-
-    // Manual focus slider (locks sharpness at your exact stand/table distance)
-    focusSlider.addEventListener('input', async (e) => {
-      e.stopPropagation();
-      if (!cameraTrack) return;
-      const dist = parseFloat(focusSlider.value);
-      try {
-        await cameraTrack.applyConstraints({
-          advanced: [{ focusMode: 'manual', focusDistance: dist }]
-        });
-        focusAutoBtn.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-600';
-      } catch {}
-    });
-
-    focusAutoBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (!cameraTrack) return;
-      try {
-        await cameraTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-        focusAutoBtn.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600/20 text-emerald-300 border border-emerald-500/40';
-        showToast('Autofocus: Continuous');
-      } catch {}
-    });
 
     // Camera / Guide Zoom slider (uses native hardware zoom when available, else digital scale)
     zoomSlider.addEventListener('input', async (e) => {
@@ -1014,27 +995,34 @@
             isMatching = false;
           }
         }
-      }, 220);
+      }, 180);
     }
 
-    // ----- Quick Search (Scryfall API) -----
-    searchForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      unlockAudio();
-      const q = searchInput.value.trim();
-      if (!q) return;
-      try {
-        const resp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(q)}`);
-        if (!resp.ok) throw new Error('Card not found');
-        const card = await resp.json();
-        const imgUrl = (card.image_uris && card.image_uris.normal) ||
-          (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
-        if (!imgUrl) throw new Error('No image available');
-        searchInput.value = '';
-        await broadcastCard({ name: card.name, imageUrl: imgUrl });
-      } catch (err) {
-        showToast(err.message || 'Search failed');
-      }
+    // ----- Quick Search removed (replaced by interactive 4-player life bar) -----
+
+    // ----- Interactive 4-Player Life Bar (tap left -1, tap right +1, long-press for full modal) -----
+    let lifeHoldTimer = null;
+    let lifeDidHold = false;
+    document.querySelectorAll('[data-strip-delta]').forEach((btn) => {
+      btn.addEventListener('pointerdown', () => {
+        unlockAudio();
+        lifeDidHold = false;
+        lifeHoldTimer = setTimeout(() => {
+          lifeDidHold = true;
+          lifeModal.classList.remove('hidden');
+        }, 450);
+      });
+      btn.addEventListener('pointerup', () => {
+        clearTimeout(lifeHoldTimer);
+        if (!lifeDidHold) {
+          const p = btn.getAttribute('data-player');
+          const delta = parseInt(btn.getAttribute('data-strip-delta'), 10);
+          lifeTotals[p] = (lifeTotals[p] || 40) + delta;
+          syncLifeTotals();
+        }
+      });
+      btn.addEventListener('pointercancel', () => clearTimeout(lifeHoldTimer));
+      btn.addEventListener('pointerleave', () => clearTimeout(lifeHoldTimer));
     });
 
     // ----- Firebase Room Sync -----
