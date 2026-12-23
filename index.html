@@ -94,6 +94,16 @@
       <button id="clear-card-btn" type="button" class="hidden absolute bottom-3 right-3 z-30 px-3 py-1.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 active:scale-95 border border-zinc-600/80 text-xs font-bold text-white shadow-xl backdrop-blur transition">
         ✕ Scan Next
       </button>
+
+      <!-- Optional Manual Focus Slider (auto-shown if camera supports focusDistance) -->
+      <div id="focus-ctrl" class="hidden absolute bottom-3 left-3 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-950/85 border border-zinc-700/80 backdrop-blur">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Focus</span>
+        <input id="focus-slider" type="range" min="0" max="1" step="0.02" value="0.5"
+          class="w-24 accent-emerald-400 cursor-pointer" />
+        <button id="focus-auto-btn" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600/20 text-emerald-300 border border-emerald-500/40">
+          AF
+        </button>
+      </div>
     </div>
 
     <!-- Floating Toast -->
@@ -278,6 +288,9 @@
     const mainCardImg = document.getElementById('main-card-img');
     const castBadge = document.getElementById('cast-badge');
     const clearCardBtn = document.getElementById('clear-card-btn');
+    const focusCtrl = document.getElementById('focus-ctrl');
+    const focusSlider = document.getElementById('focus-slider');
+    const focusAutoBtn = document.getElementById('focus-auto-btn');
     const toastEl = document.getElementById('toast');
 
     const historyStrip = document.getElementById('history-strip');
@@ -515,7 +528,8 @@
           video: {
             facingMode: { ideal: 'environment' },
             width: { ideal: 1920 },
-            height: { ideal: 1080 }
+            height: { ideal: 1080 },
+            resizeMode: 'none'
           },
           audio: false
         });
@@ -524,8 +538,24 @@
         cameraTrack = stream.getVideoTracks()[0] || null;
         if (cameraTrack && typeof cameraTrack.getCapabilities === 'function') {
           const caps = cameraTrack.getCapabilities();
-          if (caps.focusMode && caps.focusMode.includes('continuous')) {
-            await cameraTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          const adv = {};
+          if (caps.focusMode && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
+          if (caps.exposureMode && caps.exposureMode.includes('continuous')) adv.exposureMode = 'continuous';
+          if (caps.whiteBalanceMode && caps.whiteBalanceMode.includes('continuous')) adv.whiteBalanceMode = 'continuous';
+          if (Object.keys(adv).length) {
+            await cameraTrack.applyConstraints({ advanced: [adv] }).catch(() => {});
+          }
+
+          // Show manual focus slider if device exposes focusDistance
+          if (caps.focusDistance && typeof caps.focusDistance.min === 'number' && typeof caps.focusDistance.max === 'number') {
+            focusSlider.min = caps.focusDistance.min;
+            focusSlider.max = caps.focusDistance.max;
+            focusSlider.step = caps.focusDistance.step || ((caps.focusDistance.max - caps.focusDistance.min) / 50);
+            const cur = cameraTrack.getSettings().focusDistance;
+            focusSlider.value = typeof cur === 'number' ? cur : (caps.focusDistance.min + caps.focusDistance.max) / 2;
+            focusCtrl.classList.remove('hidden');
+          } else {
+            focusCtrl.classList.add('hidden');
           }
         }
         statusPill.textContent = 'Ready — center card in box';
@@ -535,6 +565,29 @@
         statusPill.textContent = 'Camera unavailable';
       }
     }
+
+    // Manual focus slider (locks sharpness at your exact stand/table distance)
+    focusSlider.addEventListener('input', async (e) => {
+      e.stopPropagation();
+      if (!cameraTrack) return;
+      const dist = parseFloat(focusSlider.value);
+      try {
+        await cameraTrack.applyConstraints({
+          advanced: [{ focusMode: 'manual', focusDistance: dist }]
+        });
+        focusAutoBtn.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-600';
+      } catch {}
+    });
+
+    focusAutoBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!cameraTrack) return;
+      try {
+        await cameraTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+        focusAutoBtn.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600/20 text-emerald-300 border border-emerald-500/40';
+        showToast('Autofocus: Continuous');
+      } catch {}
+    });
 
     // Tap camera frame to trigger a quick refocus pulse on Pixel/Android Chrome
     cardFrame.addEventListener('click', async () => {
