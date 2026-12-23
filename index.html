@@ -172,6 +172,7 @@
       <div class="rounded-2xl bg-blue-950/70 border-2 border-blue-500/50 flex flex-col items-center justify-between p-3">
         <span class="text-xs font-bold uppercase tracking-wider text-blue-300">Player 1 (Blue)</span>
         <div id="modal-life-A" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div id="cmd-row-A" class="flex items-center justify-center gap-1.5 w-full my-1"></div>
         <div class="grid grid-cols-4 gap-1.5 w-full">
           <button data-life-delta="-5" data-player="A" class="py-2.5 rounded-xl bg-blue-900/80 hover:bg-blue-800 text-sm font-bold">-5</button>
           <button data-life-delta="-1" data-player="A" class="py-2.5 rounded-xl bg-blue-900/80 hover:bg-blue-800 text-sm font-bold">-1</button>
@@ -183,6 +184,7 @@
       <div class="rounded-2xl bg-red-950/70 border-2 border-red-500/50 flex flex-col items-center justify-between p-3">
         <span class="text-xs font-bold uppercase tracking-wider text-red-300">Player 2 (Red)</span>
         <div id="modal-life-B" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div id="cmd-row-B" class="flex items-center justify-center gap-1.5 w-full my-1"></div>
         <div class="grid grid-cols-4 gap-1.5 w-full">
           <button data-life-delta="-5" data-player="B" class="py-2.5 rounded-xl bg-red-900/80 hover:bg-red-800 text-sm font-bold">-5</button>
           <button data-life-delta="-1" data-player="B" class="py-2.5 rounded-xl bg-red-900/80 hover:bg-red-800 text-sm font-bold">-1</button>
@@ -194,6 +196,7 @@
       <div class="rounded-2xl bg-emerald-950/70 border-2 border-emerald-500/50 flex flex-col items-center justify-between p-3">
         <span class="text-xs font-bold uppercase tracking-wider text-emerald-300">Player 3 (Green)</span>
         <div id="modal-life-C" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div id="cmd-row-C" class="flex items-center justify-center gap-1.5 w-full my-1"></div>
         <div class="grid grid-cols-4 gap-1.5 w-full">
           <button data-life-delta="-5" data-player="C" class="py-2.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-800 text-sm font-bold">-5</button>
           <button data-life-delta="-1" data-player="C" class="py-2.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-800 text-sm font-bold">-1</button>
@@ -205,6 +208,7 @@
       <div class="rounded-2xl bg-amber-950/70 border-2 border-amber-500/50 flex flex-col items-center justify-between p-3">
         <span class="text-xs font-bold uppercase tracking-wider text-amber-300">Player 4 (Amber)</span>
         <div id="modal-life-D" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div id="cmd-row-D" class="flex items-center justify-center gap-1.5 w-full my-1"></div>
         <div class="grid grid-cols-4 gap-1.5 w-full">
           <button data-life-delta="-5" data-player="D" class="py-2.5 rounded-xl bg-amber-900/80 hover:bg-amber-800 text-sm font-bold">-5</button>
           <button data-life-delta="-1" data-player="D" class="py-2.5 rounded-xl bg-amber-900/80 hover:bg-amber-800 text-sm font-bold">-1</button>
@@ -332,6 +336,13 @@
     let mySeat = 'A';
     let selectedSeatTemp = 'A';
     let lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
+    const defaultCmdDamage = () => ({
+      A: { B: 0, C: 0, D: 0 },
+      B: { A: 0, C: 0, D: 0 },
+      C: { A: 0, B: 0, D: 0 },
+      D: { A: 0, B: 0, C: 0 },
+    });
+    let cmdDamage = defaultCmdDamage();
     let historyItems = [];
     let muted = false;
     let audioCtx = null;
@@ -422,62 +433,108 @@
         if (s) s.textContent = String(val);
         if (m) m.textContent = String(val);
       });
+      renderCommanderDamageUI();
     }
 
-    function displayCard(card, animate = true) {
-      if (!card || !card.imageUrl) return;
-      // Hold this card on screen for 6 seconds before movement returns to camera guide
-      displayLockUntil = Date.now() + DISPLAY_HOLD_MS;
+    function renderCommanderDamageUI() {
+      const players = ['A', 'B', 'C', 'D'];
+      const pillColors = {
+        A: 'bg-blue-600/30 border-blue-400/60 text-blue-200',
+        B: 'bg-red-600/30 border-red-400/60 text-red-200',
+        C: 'bg-emerald-600/30 border-emerald-400/60 text-emerald-200',
+        D: 'bg-amber-600/30 border-amber-400/60 text-amber-200',
+      };
+      players.forEach((victim) => {
+        const row = document.getElementById(`cmd-row-${victim}`);
+        if (!row) return;
+        row.innerHTML = '';
+        players.filter((src) => src !== victim).forEach((src) => {
+          const dmg = (cmdDamage[victim] && cmdDamage[victim][src]) || 0;
+          const isLethal = dmg >= 21;
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.title = `Tap +1 dmg from ${PLAYER_META[src].label} (Right-click / Shift-click to -1)`;
+          pill.className = `px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums active:scale-95 transition ${
+            isLethal
+              ? 'bg-rose-600 border-rose-300 text-white animate-pulse'
+              : pillColors[src]
+          }`;
+          pill.textContent = `${PLAYER_META[src].label}:${dmg}`;
+          pill.addEventListener('click', (e) => {
+            unlockAudio();
+            const delta = e.shiftKey ? -1 : 1;
+            const cur = (cmdDamage[victim] && cmdDamage[victim][src]) || 0;
+            const next = Math.max(0, cur + delta);
+            if (!cmdDamage[victim]) cmdDamage[victim] = {};
+            cmdDamage[victim][src] = next;
+            if (next !== cur) {
+              lifeTotals[victim] = (lifeTotals[victim] || 40) - delta;
+              syncLifeTotals();
+            }
+          });
+          pill.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            unlockAudio();
+            const cur = (cmdDamage[victim] && cmdDamage[victim][src]) || 0;
+            if (cur <= 0) return;
+            cmdDamage[victim][src] = cur - 1;
+            lifeTotals[victim] = (lifeTotals[victim] || 40) + 1;
+            syncLifeTotals();
+          });
+          row.appendChild(pill);
+        });
+      });
+    }
 
-      emptyState.classList.add('hidden');
-      mainCardImg.src = card.imageUrl;
-      mainCardImg.classList.remove('hidden');
-      if (animate) {
-        mainCardImg.classList.remove('card-pop');
-        void mainCardImg.offsetWidth;
-        mainCardImg.classList.add('card-pop');
-      }
+    function displayCard(entry, lockHold = false) {
+      if (!entry || !entry.imageUrl) return;
+      const meta = PLAYER_META[entry.seat] || PLAYER_META.A;
+      mainCardImg.src = entry.imageUrl;
+      mainCardImg.alt = entry.name || 'Scanned Magic Card';
+      mainCardImg.classList.remove('hidden', 'card-pop');
+      void mainCardImg.offsetWidth;
+      mainCardImg.classList.add('card-pop');
 
-      const seat = card.seat || mySeat;
-      const meta = PLAYER_META[seat] || PLAYER_META.A;
-      cardFrame.className = `relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 ${meta.border} shadow-2xl flex items-center justify-center transition-colors duration-300`;
-      castBadge.textContent = `${meta.label}${card.name ? ' • ' + card.name : ''}`;
+      castBadge.textContent = meta.label;
       castBadge.className = `absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur ${meta.badge}`;
+      castBadge.classList.remove('hidden');
       clearCardBtn.classList.remove('hidden');
+
+      cardFrame.classList.remove('border-zinc-800', 'border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
+      cardFrame.classList.add(meta.border);
+
+      if (lockHold) {
+        displayLockUntil = Date.now() + DISPLAY_HOLD_MS;
+      }
     }
 
     function clearDisplayedCard() {
       displayLockUntil = 0;
       mainCardImg.classList.add('hidden');
+      mainCardImg.src = '';
       castBadge.classList.add('hidden');
       clearCardBtn.classList.add('hidden');
-      cardFrame.className = 'relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300';
-      statusPill.textContent = 'Ready — center card in box';
+      cardFrame.classList.remove('border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
+      cardFrame.classList.add('border-zinc-800');
+      statusPill.textContent = ortSession ? 'Ready — center card in box' : 'Load DB to auto-scan';
     }
 
     function renderHistory() {
-      historyStrip.innerHTML = '';
       if (!historyItems.length) {
-        const empty = document.createElement('div');
-        empty.className = 'text-xs text-zinc-500 px-2 whitespace-nowrap';
-        empty.textContent = 'Scanned cards appear here…';
-        historyStrip.appendChild(empty);
+        historyStrip.innerHTML = '<div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>';
         return;
       }
+      historyStrip.innerHTML = '';
       historyItems.slice(0, 20).forEach((item) => {
         const meta = PLAYER_META[item.seat] || PLAYER_META.A;
         const btn = document.createElement('button');
-        btn.className = `shrink-0 h-14 aspect-[63/88] rounded-lg overflow-hidden border-2 ${meta.border} bg-zinc-800 active:scale-95 transition`;
+        btn.type = 'button';
         btn.title = item.name || 'Card';
-        const img = document.createElement('img');
-        img.src = item.imageUrl;
-        img.alt = item.name || '';
-        img.className = 'w-full h-full object-cover';
-        btn.appendChild(img);
+        btn.className = `relative shrink-0 h-14 aspect-[63/88] rounded-lg overflow-hidden border-2 ${meta.border} active:scale-95 transition`;
+        btn.innerHTML = `<img src="${item.imageUrl}" alt="${item.name || 'Card'}" class="w-full h-full object-cover" />`;
         btn.addEventListener('click', () => {
           unlockAudio();
           displayCard(item, true);
-          playChime();
         });
         historyStrip.appendChild(btn);
       });
@@ -497,7 +554,7 @@
 
       if (db && currentUser) {
         try {
-          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}`);
+          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
           await setDoc(roomRef, { lastCard: entry, lifeTotals }, { merge: true });
           const histCol = collection(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_history`);
           await addDoc(histCol, entry);
@@ -511,8 +568,8 @@
       updateLifeUI();
       if (db && currentUser) {
         try {
-          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}`);
-          await setDoc(roomRef, { lifeTotals }, { merge: true });
+          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
+          await setDoc(roomRef, { lifeTotals, cmdDamage }, { merge: true });
         } catch (err) {
           console.error('Life sync error:', err);
         }
@@ -965,12 +1022,17 @@
       if (unsubRoom) unsubRoom();
       if (unsubHistory) unsubHistory();
 
-      const roomRef = doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}`);
+      const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
       unsubRoom = onSnapshot(roomRef, (snap) => {
         if (!snap.exists()) return;
         const data = snap.data();
         if (data.lifeTotals) {
           lifeTotals = { ...lifeTotals, ...data.lifeTotals };
+        }
+        if (data.cmdDamage) {
+          cmdDamage = { ...defaultCmdDamage(), ...data.cmdDamage };
+        }
+        if (data.lifeTotals || data.cmdDamage) {
           updateLifeUI();
         }
         if (data.lastCard && data.lastCard.imageUrl) {
@@ -1047,6 +1109,7 @@
     closeLifeBtn.addEventListener('click', () => lifeModal.classList.add('hidden'));
     resetLifeBtn.addEventListener('click', () => {
       lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
+      cmdDamage = defaultCmdDamage();
       syncLifeTotals();
     });
     document.querySelectorAll('[data-life-delta]').forEach((btn) => {
