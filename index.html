@@ -344,6 +344,8 @@
     let lastScanTimestamp = 0;
     let displayLockUntil = 0; // Hold displayed card for 6 seconds before returning to guide
     let cameraTrack = null;
+    let lastCandidateName = null;
+    let lastCandidateCount = 0;
 
     const DIFF_WIDTH = 64;
     const DIFF_HEIGHT = 48;
@@ -358,7 +360,7 @@
     let embedMeta = [];     // Array of { name, imageUrl }
     const EMBED_DIM = 576;
     const EMBED_SIM_THRESHOLD = 0.75;
-    const EMBED_SIM_MARGIN = 0.015;
+    const EMBED_SIM_MARGIN = 0.025;
 
     // Firebase Sync
     let db = null;
@@ -886,6 +888,8 @@
 
         if (avgDiff > MOTION_THRESHOLD) {
           lastMotionTime = now;
+          lastCandidateName = null;
+          lastCandidateCount = 0;
           if (!mainCardImg.classList.contains('hidden')) {
             clearDisplayedCard();
           }
@@ -903,10 +907,25 @@
           try {
             const match = await matchCardWithOnnx();
             if (match && match.name) {
-              lastScanTimestamp = Date.now();
-              statusPill.textContent = `${match.name} (${Math.round(match.score * 100)}%)`;
-              await broadcastCard(match);
+              if (match.name === lastCandidateName) {
+                lastCandidateCount += 1;
+              } else {
+                lastCandidateName = match.name;
+                lastCandidateCount = 1;
+              }
+
+              if (lastCandidateCount >= 2) {
+                lastScanTimestamp = Date.now();
+                lastCandidateName = null;
+                lastCandidateCount = 0;
+                statusPill.textContent = `${match.name} (${Math.round(match.score * 100)}%)`;
+                await broadcastCard(match);
+              } else {
+                statusPill.textContent = `Confirming ${match.name}…`;
+              }
             } else if (match) {
+              lastCandidateName = null;
+              lastCandidateCount = 0;
               const pct = Math.round(match.score * 100);
               statusPill.textContent = match.candidate ? `Uncertain ${pct}%: ${match.candidate}` : 'No match — hold closer';
             }
