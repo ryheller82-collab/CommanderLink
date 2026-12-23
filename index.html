@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MTG Commander 4-Player Card Scanner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
+  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #09090b;
+      color: #f4f4f5;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes popIn {
+      0% { transform: scale(0.92); opacity: 0.4; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .card-pop { animation: popIn 0.22s ease-out forwards; }
+  </style>
+</head>
+<body class="h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-zinc-950 text-zinc-100">
+
+  <!-- Top Header -->
+  <header class="shrink-0 flex items-center justify-between px-3 py-2 bg-zinc-900/90 border-b border-zinc-800 backdrop-blur z-20">
+    <div class="flex items-center gap-2 min-w-0">
+      <div id="conn-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" title="Connection Status"></div>
+      <span class="font-bold text-sm tracking-tight truncate">Commander Sync</span>
+      <button id="room-btn" class="px-2 py-0.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-mono text-zinc-200 transition">
+        Room: <span id="header-room">----</span>
+      </button>
+      <span id="header-side" class="px-2 py-0.5 rounded-lg text-[11px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-400 border border-blue-500/40">
+        P1
+      </span>
+    </div>
+
+    <div class="flex items-center gap-1.5">
+      <button id="tilt-mode-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition" title="Toggle Flat vs 45° Stand Perspective">
+        Flat
+      </button>
+      <button id="auto-scan-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/40 transition">
+        Auto: ON
+      </button>
+      <button id="mute-toggle-btn" class="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 transition" title="Toggle Chime">
+        <span id="mute-icon">🔊</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Card Display + Integrated Camera & Guide -->
+  <main class="relative flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 overflow-hidden">
+    <div id="card-frame" class="relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300">
+      <!-- Live Camera Feed -->
+      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
+
+      <!-- Compact Scan Target Guide Box (fits comfortably inside camera view) -->
+      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4">
+        <div id="guide-box" class="relative aspect-[63/88] h-[65%] max-w-[78%] max-h-[68%] rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors duration-200">
+          <!-- Corner accents -->
+          <div class="absolute -top-0.5 -left-0.5 w-5 h-5 border-t-4 border-l-4 border-emerald-400 rounded-tl-lg"></div>
+          <div class="absolute -top-0.5 -right-0.5 w-5 h-5 border-t-4 border-r-4 border-emerald-400 rounded-tr-lg"></div>
+          <div class="absolute -bottom-0.5 -left-0.5 w-5 h-5 border-b-4 border-l-4 border-emerald-400 rounded-bl-lg"></div>
+          <div class="absolute -bottom-0.5 -right-0.5 w-5 h-5 border-b-4 border-r-4 border-emerald-400 rounded-br-lg"></div>
+        </div>
+        <div id="status-pill" class="mt-3 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
+          Ready — center card in box
+        </div>
+      </div>
+
+      <!-- Empty / Waiting State (shown only if camera fails) -->
+      <div id="empty-state" class="hidden relative z-10 flex flex-col items-center justify-center text-center p-6">
+        <div class="text-4xl mb-2">📷</div>
+        <p class="text-sm font-semibold text-zinc-200">Camera unavailable</p>
+        <p class="text-xs text-zinc-400 mt-1">Use Quick Search below or allow camera permissions.</p>
+      </div>
+
+      <!-- Displayed Scanned / Broadcast Card -->
+      <img id="main-card-img" src="" alt="Scanned Magic Card" class="hidden relative z-20 max-w-full max-h-full w-auto h-auto object-contain rounded-xl shadow-2xl" />
+
+      <!-- Cast Badge Overlay -->
+      <div id="cast-badge" class="hidden absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur bg-blue-600/90 text-white">
+        P1
+      </div>
+    </div>
+
+    <!-- Floating Toast -->
+    <div id="toast" class="pointer-events-none opacity-0 transition-opacity duration-200 absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-zinc-900/95 border border-zinc-700 text-xs font-medium text-zinc-100 shadow-xl whitespace-nowrap">
+    </div>
+  </main>
+
+  <!-- Compact 4-Player Life Tracker Strip (Tap to Expand) -->
+  <section id="life-strip" class="shrink-0 px-2 py-1.5 bg-zinc-900/80 border-t border-zinc-800/80">
+    <div class="grid grid-cols-4 gap-1.5 max-w-2xl mx-auto">
+      <button data-life-open="A" class="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-blue-950/60 border border-blue-500/40 active:scale-95 transition">
+        <span class="text-[10px] font-bold uppercase text-blue-300">P1</span>
+        <span id="strip-life-A" class="text-base font-black tabular-nums text-white">40</span>
+      </button>
+      <button data-life-open="B" class="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-red-950/60 border border-red-500/40 active:scale-95 transition">
+        <span class="text-[10px] font-bold uppercase text-red-300">P2</span>
+        <span id="strip-life-B" class="text-base font-black tabular-nums text-white">40</span>
+      </button>
+      <button data-life-open="C" class="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 active:scale-95 transition">
+        <span class="text-[10px] font-bold uppercase text-emerald-300">P3</span>
+        <span id="strip-life-C" class="text-base font-black tabular-nums text-white">40</span>
+      </button>
+      <button data-life-open="D" class="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-amber-950/60 border border-amber-500/40 active:scale-95 transition">
+        <span class="text-[10px] font-bold uppercase text-amber-300">P4</span>
+        <span id="strip-life-D" class="text-base font-black tabular-nums text-white">40</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Shared History Thumbnail Strip -->
+  <section class="shrink-0 bg-zinc-900 border-t border-zinc-800 px-2 py-1.5">
+    <div id="history-strip" class="flex items-center gap-2 overflow-x-auto no-scrollbar h-16">
+      <div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>
+    </div>
+  </section>
+
+  <!-- Bottom Footer: Quick Search + DB Button -->
+  <footer class="shrink-0 bg-zinc-950 border-t border-zinc-800 px-2.5 py-2 flex items-center gap-2">
+    <form id="search-form" class="flex-1 flex items-center gap-1.5 min-w-0">
+      <input id="search-input" type="text" placeholder="Quick search card name…" autocomplete="off"
+        class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500" />
+      <button type="submit" class="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-xs font-bold text-white transition shrink-0">
+        Show
+      </button>
+    </form>
+    <button id="open-db-btn" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 border border-zinc-700 text-xs font-bold text-zinc-200 transition shrink-0">
+      DB (<span id="db-count-badge">0</span>)
+    </button>
+  </footer>
+
+  <!-- Full-Screen 2x2 Commander Life Tracker Modal -->
+  <div id="life-modal" class="hidden fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur flex flex-col p-3 gap-2">
+    <div class="flex items-center justify-between shrink-0">
+      <span class="text-sm font-bold text-zinc-200">Commander Life Tracker</span>
+      <div class="flex items-center gap-2">
+        <button id="reset-life-btn" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-zinc-200">
+          Reset 40
+        </button>
+        <button id="close-life-btn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">
+          Done
+        </button>
+      </div>
+    </div>
+    <div class="flex-1 grid grid-cols-2 grid-rows-2 gap-2.5 min-h-0">
+      <!-- Player A -->
+      <div class="rounded-2xl bg-blue-950/70 border-2 border-blue-500/50 flex flex-col items-center justify-between p-3">
+        <span class="text-xs font-bold uppercase tracking-wider text-blue-300">Player 1 (Blue)</span>
+        <div id="modal-life-A" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div class="grid grid-cols-4 gap-1.5 w-full">
+          <button data-life-delta="-5" data-player="A" class="py-2.5 rounded-xl bg-blue-900/80 hover:bg-blue-800 text-sm font-bold">-5</button>
+          <button data-life-delta="-1" data-player="A" class="py-2.5 rounded-xl bg-blue-900/80 hover:bg-blue-800 text-sm font-bold">-1</button>
+          <button data-life-delta="1" data-player="A" class="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-bold">+1</button>
+          <button data-life-delta="5" data-player="A" class="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-bold">+5</button>
+        </div>
+      </div>
+      <!-- Player B -->
+      <div class="rounded-2xl bg-red-950/70 border-2 border-red-500/50 flex flex-col items-center justify-between p-3">
+        <span class="text-xs font-bold uppercase tracking-wider text-red-300">Player 2 (Red)</span>
+        <div id="modal-life-B" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div class="grid grid-cols-4 gap-1.5 w-full">
+          <button data-life-delta="-5" data-player="B" class="py-2.5 rounded-xl bg-red-900/80 hover:bg-red-800 text-sm font-bold">-5</button>
+          <button data-life-delta="-1" data-player="B" class="py-2.5 rounded-xl bg-red-900/80 hover:bg-red-800 text-sm font-bold">-1</button>
+          <button data-life-delta="1" data-player="B" class="py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-sm font-bold">+1</button>
+          <button data-life-delta="5" data-player="B" class="py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-sm font-bold">+5</button>
+        </div>
+      </div>
+      <!-- Player C -->
+      <div class="rounded-2xl bg-emerald-950/70 border-2 border-emerald-500/50 flex flex-col items-center justify-between p-3">
+        <span class="text-xs font-bold uppercase tracking-wider text-emerald-300">Player 3 (Green)</span>
+        <div id="modal-life-C" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div class="grid grid-cols-4 gap-1.5 w-full">
+          <button data-life-delta="-5" data-player="C" class="py-2.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-800 text-sm font-bold">-5</button>
+          <button data-life-delta="-1" data-player="C" class="py-2.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-800 text-sm font-bold">-1</button>
+          <button data-life-delta="1" data-player="C" class="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold">+1</button>
+          <button data-life-delta="5" data-player="C" class="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold">+5</button>
+        </div>
+      </div>
+      <!-- Player D -->
+      <div class="rounded-2xl bg-amber-950/70 border-2 border-amber-500/50 flex flex-col items-center justify-between p-3">
+        <span class="text-xs font-bold uppercase tracking-wider text-amber-300">Player 4 (Amber)</span>
+        <div id="modal-life-D" class="text-5xl sm:text-6xl font-black tabular-nums text-white">40</div>
+        <div class="grid grid-cols-4 gap-1.5 w-full">
+          <button data-life-delta="-5" data-player="D" class="py-2.5 rounded-xl bg-amber-900/80 hover:bg-amber-800 text-sm font-bold">-5</button>
+          <button data-life-delta="-1" data-player="D" class="py-2.5 rounded-xl bg-amber-900/80 hover:bg-amber-800 text-sm font-bold">-1</button>
+          <button data-life-delta="1" data-player="D" class="py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-bold">+1</button>
+          <button data-life-delta="5" data-player="D" class="py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-bold">+5</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Room / Side Pairing Modal -->
+  <div id="pair-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-zinc-900 border border-zinc-700 p-5 shadow-2xl">
+      <h2 class="text-lg font-bold text-white mb-1">Pair Tablet</h2>
+      <p class="text-xs text-zinc-400 mb-4">Enter the same 4-digit Room Code on all 4 tablets to sync cards and life totals live.</p>
+      <label class="block text-xs font-semibold text-zinc-300 mb-1">Room Code</label>
+      <input id="pair-room-input" type="text" maxlength="6" placeholder="e.g. 4242"
+        class="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-center font-mono text-lg tracking-widest text-white uppercase focus:outline-none focus:border-blue-500 mb-4" />
+      <label class="block text-xs font-semibold text-zinc-300 mb-1.5">Player Seat</label>
+      <div class="grid grid-cols-4 gap-2 mb-5">
+        <button data-seat="A" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300">P1 Blue</button>
+        <button data-seat="B" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300">P2 Red</button>
+        <button data-seat="C" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300">P3 Grn</button>
+        <button data-seat="D" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300">P4 Amb</button>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button id="pair-cancel-btn" class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-200">Cancel</button>
+        <button id="pair-save-btn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Join Room</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Database / ONNX Import Modal -->
+  <div id="import-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-zinc-900 border border-zinc-700 p-5 shadow-2xl">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-bold text-white">Card Recognition DB</h2>
+        <button id="close-db-btn" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-300">Close</button>
+      </div>
+      <p class="text-xs text-zinc-400 mb-3">
+        Place <code class="text-zinc-200">mobilenet_v3_small.onnx</code>, <code class="text-zinc-200">embeddings.bin</code>, and <code class="text-zinc-200">embeddings_meta.json</code> in the same folder as <code class="text-zinc-200">index.html</code>.
+      </p>
+      <button id="load-onnx-db-btn" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-sm font-bold text-white transition mb-3">
+        Load Deep-Learning DB (MobileNetV3)
+      </button>
+      <div id="import-progress-wrap" class="hidden mb-2">
+        <div class="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">
+          <div id="import-progress-bar" class="h-full bg-emerald-500 w-0 transition-all duration-150"></div>
+        </div>
+      </div>
+      <div id="import-stats" class="text-xs text-zinc-300 font-mono bg-zinc-950 border border-zinc-800 rounded-xl p-2.5">
+        Status: Not loaded
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden processing canvases -->
+  <canvas id="diff-canvas" class="hidden"></canvas>
+  <canvas id="crop-canvas" class="hidden"></canvas>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // ----- DOM References -----
+    const connDot = document.getElementById('conn-dot');
+    const headerRoom = document.getElementById('header-room');
+    const headerSide = document.getElementById('header-side');
+    const roomBtn = document.getElementById('room-btn');
+    const tiltModeBtn = document.getElementById('tilt-mode-btn');
+    const autoScanBtn = document.getElementById('auto-scan-btn');
+    const muteToggleBtn = document.getElementById('mute-toggle-btn');
+    const muteIcon = document.getElementById('mute-icon');
+
+    const cardFrame = document.getElementById('card-frame');
+    const videoEl = document.getElementById('camera-video');
+    const guideBox = document.getElementById('guide-box');
+    const statusPill = document.getElementById('status-pill');
+    const emptyState = document.getElementById('empty-state');
+    const mainCardImg = document.getElementById('main-card-img');
+    const castBadge = document.getElementById('cast-badge');
+    const toastEl = document.getElementById('toast');
+
+    const historyStrip = document.getElementById('history-strip');
+    const searchForm = document.getElementById('search-form');
+    const searchInput = document.getElementById('search-input');
+    const openDbBtn = document.getElementById('open-db-btn');
+    const dbCountBadge = document.getElementById('db-count-badge');
+
+    const lifeModal = document.getElementById('life-modal');
+    const closeLifeBtn = document.getElementById('close-life-btn');
+    const resetLifeBtn = document.getElementById('reset-life-btn');
+
+    const pairModal = document.getElementById('pair-modal');
+    const pairRoomInput = document.getElementById('pair-room-input');
+    const pairCancelBtn = document.getElementById('pair-cancel-btn');
+    const pairSaveBtn = document.getElementById('pair-save-btn');
+
+    const importModal = document.getElementById('import-modal');
+    const closeDbBtn = document.getElementById('close-db-btn');
+    const loadOnnxDbBtn = document.getElementById('load-onnx-db-btn');
+    const importProgressWrap = document.getElementById('import-progress-wrap');
+    const importProgressBar = document.getElementById('import-progress-bar');
+    const importStats = document.getElementById('import-stats');
+
+    const diffCanvas = document.getElementById('diff-canvas');
+    const diffCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
+    const cropCanvas = document.getElementById('crop-canvas');
+    const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+    // ----- App State -----
+    const PLAYER_META = {
+      A: { label: 'P1', border: 'border-blue-500', badge: 'bg-blue-600/90 text-white', header: 'bg-blue-600/20 text-blue-400 border-blue-500/40' },
+      B: { label: 'P2', border: 'border-red-500', badge: 'bg-red-600/90 text-white', header: 'bg-red-600/20 text-red-400 border-red-500/40' },
+      C: { label: 'P3', border: 'border-emerald-500', badge: 'bg-emerald-600/90 text-white', header: 'bg-emerald-600/20 text-emerald-400 border-emerald-500/40' },
+      D: { label: 'P4', border: 'border-amber-500', badge: 'bg-amber-600/90 text-white', header: 'bg-amber-600/20 text-amber-400 border-amber-500/40' },
+    };
+
+    let roomCode = '4242';
+    let mySeat = 'A';
+    let selectedSeatTemp = 'A';
+    let lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
+    let historyItems = [];
+    let muted = false;
+    let audioCtx = null;
+
+    let autoScanEnabled = true;
+    let tiltMode = false; // false = Flat (overhead), true = 45° Stand (trapezoid de-skew)
+    let isMatching = false;
+    let prevFrameData = null;
+    let lastMotionTime = 0;
+    let lastScanTimestamp = 0;
+    let displayLockUntil = 0; // Hold displayed card for 6 seconds before returning to guide
+    let cameraTrack = null;
+
+    const DIFF_WIDTH = 64;
+    const DIFF_HEIGHT = 48;
+    const MOTION_THRESHOLD = 16;
+    const SETTLE_DURATION_MS = 380;
+    const SCAN_COOLDOWN_MS = 1800;
+    const DISPLAY_HOLD_MS = 6000;
+
+    // ONNX Runtime / Embedding DB
+    let ortSession = null;
+    let embedMatrix = null; // Float32Array (N * EMBED_DIM)
+    let embedMeta = [];     // Array of { name, imageUrl }
+    const EMBED_DIM = 576;
+    const EMBED_SIM_THRESHOLD = 0.75;
+    const EMBED_SIM_MARGIN = 0.015;
+
+    // Firebase Sync
+    let db = null;
+    let auth = null;
+    let currentUser = null;
+    let unsubRoom = null;
+    let unsubHistory = null;
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'mtg-commander-sync';
+
+    // ----- Helpers -----
+    let toastTimer = null;
+    function showToast(msg) {
+      if (!toastEl) return;
+      toastEl.textContent = msg;
+      toastEl.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.add('opacity-0'), 2400);
+    }
+
+    function unlockAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playChime() {
+      if (muted || !audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(660, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(990, audioCtx.currentTime + 0.09);
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.22);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.24);
+      } catch {}
+    }
+
+    function updateHeaderUI() {
+      headerRoom.textContent = roomCode;
+      const meta = PLAYER_META[mySeat] || PLAYER_META.A;
+      headerSide.textContent = meta.label;
+      headerSide.className = `px-2 py-0.5 rounded-lg text-[11px] font-bold uppercase tracking-wider border ${meta.header}`;
+    }
+
+    function updateLifeUI() {
+      ['A', 'B', 'C', 'D'].forEach((p) => {
+        const val = typeof lifeTotals[p] === 'number' ? lifeTotals[p] : 40;
+        const s = document.getElementById(`strip-life-${p}`);
+        const m = document.getElementById(`modal-life-${p}`);
+        if (s) s.textContent = String(val);
+        if (m) m.textContent = String(val);
+      });
+    }
+
+    function displayCard(card, animate = true) {
+      if (!card || !card.imageUrl) return;
+      // Hold this card on screen for 6 seconds before movement returns to camera guide
+      displayLockUntil = Date.now() + DISPLAY_HOLD_MS;
+
+      emptyState.classList.add('hidden');
+      mainCardImg.src = card.imageUrl;
+      mainCardImg.classList.remove('hidden');
+      if (animate) {
+        mainCardImg.classList.remove('card-pop');
+        void mainCardImg.offsetWidth;
+        mainCardImg.classList.add('card-pop');
+      }
+
+      const seat = card.seat || mySeat;
+      const meta = PLAYER_META[seat] || PLAYER_META.A;
+      cardFrame.className = `relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 ${meta.border} shadow-2xl flex items-center justify-center transition-colors duration-300`;
+      castBadge.textContent = `${meta.label}${card.name ? ' • ' + card.name : ''}`;
+      castBadge.className = `absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur ${meta.badge}`;
+    }
+
+    function renderHistory() {
+      historyStrip.innerHTML = '';
+      if (!historyItems.length) {
+        const empty = document.createElement('div');
+        empty.className = 'text-xs text-zinc-500 px-2 whitespace-nowrap';
+        empty.textContent = 'Scanned cards appear here…';
+        historyStrip.appendChild(empty);
+        return;
+      }
+      historyItems.slice(0, 20).forEach((item) => {
+        const meta = PLAYER_META[item.seat] || PLAYER_META.A;
+        const btn = document.createElement('button');
+        btn.className = `shrink-0 h-14 aspect-[63/88] rounded-lg overflow-hidden border-2 ${meta.border} bg-zinc-800 active:scale-95 transition`;
+        btn.title = item.name || 'Card';
+        const img = document.createElement('img');
+        img.src = item.imageUrl;
+        img.alt = item.name || '';
+        img.className = 'w-full h-full object-cover';
+        btn.appendChild(img);
+        btn.addEventListener('click', () => {
+          unlockAudio();
+          displayCard(item, true);
+          playChime();
+        });
+        historyStrip.appendChild(btn);
+      });
+    }
+
+    async function broadcastCard(card) {
+      const entry = {
+        name: card.name,
+        imageUrl: card.imageUrl,
+        seat: mySeat,
+        ts: Date.now()
+      };
+      displayCard(entry, true);
+      playChime();
+      historyItems.unshift(entry);
+      renderHistory();
+
+      if (db && currentUser) {
+        try {
+          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}`);
+          await setDoc(roomRef, { lastCard: entry, lifeTotals }, { merge: true });
+          const histCol = collection(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_history`);
+          await addDoc(histCol, entry);
+        } catch (err) {
+          console.error('Broadcast error:', err);
+        }
+      }
+    }
+
+    async function syncLifeTotals() {
+      updateLifeUI();
+      if (db && currentUser) {
+        try {
+          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}`);
+          await setDoc(roomRef, { lifeTotals }, { merge: true });
+        } catch (err) {
+          console.error('Life sync error:', err);
+        }
+      }
+    }
+
+    // ----- Camera & Continuous Autofocus -----
+    async function startCamera() {
+      try {
+        if (cameraTrack) {
+          cameraTrack.stop();
+          cameraTrack = null;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        emptyState.classList.add('hidden');
+        cameraTrack = stream.getVideoTracks()[0] || null;
+        if (cameraTrack && typeof cameraTrack.getCapabilities === 'function') {
+          const caps = cameraTrack.getCapabilities();
+          if (caps.focusMode && caps.focusMode.includes('continuous')) {
+            await cameraTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          }
+        }
+        statusPill.textContent = 'Ready — center card in box';
+      } catch (err) {
+        console.warn('Camera error:', err);
+        emptyState.classList.remove('hidden');
+        statusPill.textContent = 'Camera unavailable';
+      }
+    }
+
+    // Tap camera frame to trigger a quick refocus pulse on Pixel/Android Chrome
+    cardFrame.addEventListener('click', async () => {
+      unlockAudio();
+      if (!mainCardImg.classList.contains('hidden')) return;
+      if (cameraTrack && typeof cameraTrack.getCapabilities === 'function') {
+        const caps = cameraTrack.getCapabilities();
+        if (caps.focusMode && caps.focusMode.includes('continuous')) {
+          try {
+            await cameraTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
+            setTimeout(() => {
+              cameraTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+            }, 300);
+            showToast('Refocusing…');
+          } catch {}
+        }
+      }
+    });
+
+    // ----- ONNX MobileNetV3 Loading & Matching -----
+    async function loadOnnxDatabase() {
+      try {
+        loadOnnxDbBtn.disabled = true;
+        importProgressWrap.classList.remove('hidden');
+
+        // Relative fetch() fails inside blob:/file:/sandboxed preview URLs
+        if (!/^https?:$/i.test(window.location.protocol)) {
+          throw new Error('Open index.html from a web server (e.g. localhost or Netlify) so it can load the .onnx and .bin files.');
+        }
+
+        const baseUrl = window.location.href;
+        const modelUrl = new URL('mobilenet_v3_small.onnx', baseUrl).href;
+        const metaUrl = new URL('embeddings_meta.json', baseUrl).href;
+        const binUrl = new URL('embeddings.bin', baseUrl).href;
+
+        importProgressBar.style.width = '15%';
+        importStats.textContent = 'Loading mobilenet_v3_small.onnx…';
+
+        // Use WASM backend so MobileNetV3's HardSigmoid operator is fully supported
+        const providers = ['wasm'];
+        ortSession = await ort.InferenceSession.create(modelUrl, {
+          executionProviders: providers,
+          graphOptimizationLevel: 'all'
+        });
+
+        importProgressBar.style.width = '45%';
+        importStats.textContent = 'Loading embeddings_meta.json…';
+        const metaResp = await fetch(metaUrl);
+        if (!metaResp.ok) throw new Error(`embeddings_meta.json HTTP ${metaResp.status}`);
+        embedMeta = await metaResp.json();
+
+        importProgressBar.style.width = '75%';
+        importStats.textContent = 'Loading embeddings.bin…';
+        const binResp = await fetch(binUrl);
+        if (!binResp.ok) throw new Error(`embeddings.bin HTTP ${binResp.status}`);
+        const buf = await binResp.arrayBuffer();
+        embedMatrix = new Float32Array(buf);
+
+        importProgressBar.style.width = '100%';
+        const count = embedMeta.length;
+        dbCountBadge.textContent = count.toLocaleString();
+        importStats.textContent = `Loaded ${count.toLocaleString()} cards (${(buf.byteLength / (1024 * 1024)).toFixed(1)} MB).`;
+        showToast(`DB ready: ${count.toLocaleString()} cards`);
+      } catch (err) {
+        console.error('DB load error:', err);
+        importStats.textContent = `Error: ${err.message}`;
+        showToast('Failed to load DB');
+      } finally {
+        loadOnnxDbBtn.disabled = false;
+      }
+    }
+
+    function preprocessGuideCropToTensor() {
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+      if (!vw || !vh) return null;
+
+      // Map guide box area inside the video feed and trim 6% off each edge
+      const vRect = videoEl.getBoundingClientRect();
+      const gRect = guideBox.getBoundingClientRect();
+      const scale = Math.max(vRect.width / vw, vRect.height / vh);
+      const dispW = vw * scale;
+      const dispH = vh * scale;
+      const offX = (vRect.width - dispW) / 2;
+      const offY = (vRect.height - dispH) / 2;
+
+      let sx = (gRect.left - vRect.left - offX) / scale;
+      let sy = (gRect.top - vRect.top - offY) / scale;
+      let sw = gRect.width / scale;
+      let sh = gRect.height / scale;
+
+      const trimX = sw * 0.06;
+      const trimY = sh * 0.06;
+      sx = Math.max(0, sx + trimX);
+      sy = Math.max(0, sy + trimY);
+      sw = Math.min(vw - sx, sw - trimX * 2);
+      sh = Math.min(vh - sy, sh - trimY * 2);
+
+      cropCanvas.width = 224;
+      cropCanvas.height = 224;
+
+      if (!tiltMode) {
+        // Flat overhead mode: direct square crop
+        cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
+      } else if (window.cv && cv.Mat) {
+        // 45° Stand mode with OpenCV.js 4-point perspective warp (homography)
+        cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
+        let src = null, gray = null, blurred = null, edges = null, contours = null, hierarchy = null;
+        let srcTri = null, dstTri = null, M = null, warped = null;
+        try {
+          src = cv.imread(cropCanvas);
+          gray = new cv.Mat();
+          blurred = new cv.Mat();
+          edges = new cv.Mat();
+          contours = new cv.MatVector();
+          hierarchy = new cv.Mat();
+
+          cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+          cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
+          cv.Canny(blurred, edges, 50, 150);
+          cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+          // Find largest 4-corner contour (the card)
+          let bestQuad = null;
+          let maxArea = 224 * 224 * 0.2;
+          for (let i = 0; i < contours.size(); i++) {
+            const cnt = contours.get(i);
+            const area = cv.contourArea(cnt);
+            if (area > maxArea) {
+              const peri = cv.arcLength(cnt, true);
+              const approx = new cv.Mat();
+              cv.approxPolyDP(cnt, approx, 0.03 * peri, true);
+              if (approx.rows === 4) {
+                if (bestQuad) bestQuad.delete();
+                bestQuad = approx;
+                maxArea = area;
+              } else {
+                approx.delete();
+              }
+            }
+            cnt.delete();
+          }
+
+          let pts;
+          if (bestQuad) {
+            const rawPts = [];
+            for (let i = 0; i < 4; i++) {
+              rawPts.push({ x: bestQuad.data32S[i * 2], y: bestQuad.data32S[i * 2 + 1] });
+            }
+            bestQuad.delete();
+            // Order corners: top-left, top-right, bottom-right, bottom-left
+            const sumSorted = [...rawPts].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+            const diffSorted = [...rawPts].sort((a, b) => (a.y - a.x) - (b.y - b.x));
+            pts = [sumSorted[0], diffSorted[0], sumSorted[3], diffSorted[3]];
+          } else {
+            // Fallback calibrated 45° trapezoid corners
+            const inset = 224 * 0.16;
+            pts = [
+              { x: inset, y: 0 },
+              { x: 224 - inset, y: 0 },
+              { x: 224, y: 224 },
+              { x: 0, y: 224 }
+            ];
+          }
+
+          srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+            pts[0].x, pts[0].y,
+            pts[1].x, pts[1].y,
+            pts[2].x, pts[2].y,
+            pts[3].x, pts[3].y
+          ]);
+          dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+            0, 0,
+            224, 0,
+            224, 224,
+            0, 224
+          ]);
+          M = cv.getPerspectiveTransform(srcTri, dstTri);
+          warped = new cv.Mat();
+          cv.warpPerspective(src, warped, M, new cv.Size(224, 224), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+          cv.imshow(cropCanvas, warped);
+        } catch (err) {
+          console.warn('OpenCV warp fallback:', err);
+        } finally {
+          [src, gray, blurred, edges, contours, hierarchy, srcTri, dstTri, M, warped].forEach((m) => {
+            if (m && typeof m.delete === 'function') m.delete();
+          });
+        }
+      } else {
+        // Fallback while OpenCV.js is still loading: scanline trapezoid -> flat 224x224 de-skew
+        const topInsetRatio = 0.16;
+        for (let y = 0; y < 224; y++) {
+          const t = y / 223;
+          const rowInset = sw * topInsetRatio * (1 - t);
+          const rowSx = sx + rowInset;
+          const rowSw = Math.max(1, sw - rowInset * 2);
+          const rowSy = sy + sh * t;
+          const rowSh = Math.max(1, sh / 224);
+          cropCtx.drawImage(videoEl, rowSx, rowSy, rowSw, rowSh, 0, y, 224, 1);
+        }
+      }
+
+      const data = cropCtx.getImageData(0, 0, 224, 224).data;
+      const floatData = new Float32Array(3 * 224 * 224);
+      const planeSize = 224 * 224;
+      const mean = [0.485, 0.456, 0.406];
+      const std = [0.229, 0.224, 0.225];
+
+      for (let i = 0; i < planeSize; i++) {
+        const p = i * 4;
+        floatData[i] = (data[p] / 255 - mean[0]) / std[0];
+        floatData[planeSize + i] = (data[p + 1] / 255 - mean[1]) / std[1];
+        floatData[planeSize * 2 + i] = (data[p + 2] / 255 - mean[2]) / std[2];
+      }
+      return new ort.Tensor('float32', floatData, [1, 3, 224, 224]);
+    }
+
+    async function matchCardWithOnnx() {
+      if (!ortSession || !embedMatrix || !embedMeta.length) return null;
+      const inputTensor = preprocessGuideCropToTensor();
+      if (!inputTensor) return null;
+
+      const results = await ortSession.run({ input: inputTensor });
+      const raw = results.embedding.data;
+
+      // L2 normalize
+      let normSq = 0;
+      for (let i = 0; i < EMBED_DIM; i++) normSq += raw[i] * raw[i];
+      const invNorm = 1 / (Math.sqrt(normSq) || 1);
+      const q = new Float32Array(EMBED_DIM);
+      for (let i = 0; i < EMBED_DIM; i++) q[i] = raw[i] * invNorm;
+
+      let bestIdx = -1;
+      let bestScore = -1;
+      let secondScore = -1;
+      const count = embedMeta.length;
+
+      for (let c = 0; c < count; c++) {
+        const base = c * EMBED_DIM;
+        let dot = 0;
+        for (let i = 0; i < EMBED_DIM; i += 4) {
+          dot +=
+            q[i] * embedMatrix[base + i] +
+            q[i + 1] * embedMatrix[base + i + 1] +
+            q[i + 2] * embedMatrix[base + i + 2] +
+            q[i + 3] * embedMatrix[base + i + 3];
+        }
+        if (dot > bestScore) {
+          secondScore = bestScore;
+          bestScore = dot;
+          bestIdx = c;
+        } else if (dot > secondScore) {
+          secondScore = dot;
+        }
+      }
+
+      const margin = bestScore - Math.max(0, secondScore);
+      if (bestIdx >= 0 && bestScore >= EMBED_SIM_THRESHOLD && margin >= EMBED_SIM_MARGIN) {
+        return { ...embedMeta[bestIdx], score: bestScore, margin };
+      }
+      return { name: null, candidate: bestIdx >= 0 ? embedMeta[bestIdx].name : '', score: bestScore, margin };
+    }
+
+    // ----- Auto-Scan Motion Loop -----
+    function startAutoScanLoop() {
+      diffCanvas.width = DIFF_WIDTH;
+      diffCanvas.height = DIFF_HEIGHT;
+
+      setInterval(async () => {
+        if (!autoScanEnabled || isMatching || !videoEl.videoWidth) return;
+
+        diffCtx.drawImage(videoEl, 0, 0, DIFF_WIDTH, DIFF_HEIGHT);
+        const pixels = diffCtx.getImageData(0, 0, DIFF_WIDTH, DIFF_HEIGHT).data;
+        const gray = new Uint8Array(DIFF_WIDTH * DIFF_HEIGHT);
+        for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+          gray[i] = (pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114) | 0;
+        }
+
+        if (!prevFrameData) {
+          prevFrameData = gray;
+          return;
+        }
+
+        let diffSum = 0;
+        for (let i = 0; i < gray.length; i++) {
+          diffSum += Math.abs(gray[i] - prevFrameData[i]);
+        }
+        const avgDiff = diffSum / gray.length;
+        prevFrameData = gray;
+
+        const now = Date.now();
+        // Keep the displayed card locked for 6 seconds before movement returns to camera guide
+        if (now < displayLockUntil) {
+          return;
+        }
+
+        if (avgDiff > MOTION_THRESHOLD) {
+          lastMotionTime = now;
+          if (!mainCardImg.classList.contains('hidden')) {
+            mainCardImg.classList.add('hidden');
+            castBadge.classList.add('hidden');
+            cardFrame.className = 'relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300';
+          }
+          if (ortSession) statusPill.textContent = 'Hold steady…';
+          return;
+        }
+
+        if (
+          ortSession &&
+          now - lastMotionTime >= SETTLE_DURATION_MS &&
+          now - lastScanTimestamp >= SCAN_COOLDOWN_MS
+        ) {
+          isMatching = true;
+          statusPill.textContent = 'Scanning…';
+          try {
+            const match = await matchCardWithOnnx();
+            if (match && match.name) {
+              lastScanTimestamp = Date.now();
+              statusPill.textContent = `${match.name} (${Math.round(match.score * 100)}%)`;
+              await broadcastCard(match);
+            } else if (match) {
+              const pct = Math.round(match.score * 100);
+              statusPill.textContent = match.candidate ? `Uncertain ${pct}%: ${match.candidate}` : 'No match — hold closer';
+            }
+          } catch (err) {
+            console.error('Scan error:', err);
+            statusPill.textContent = 'Scan error';
+          } finally {
+            isMatching = false;
+          }
+        }
+      }, 220);
+    }
+
+    // ----- Quick Search (Scryfall API) -----
+    searchForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      unlockAudio();
+      const q = searchInput.value.trim();
+      if (!q) return;
+      try {
+        const resp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(q)}`);
+        if (!resp.ok) throw new Error('Card not found');
+        const card = await resp.json();
+        const imgUrl = (card.image_uris && card.image_uris.normal) ||
+          (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
+        if (!imgUrl) throw new Error('No image available');
+        searchInput.value = '';
+        await broadcastCard({ name: card.name, imageUrl: imgUrl });
+      } catch (err) {
+        showToast(err.message || 'Search failed');
+      }
+    });
+
+    // ----- Firebase Room Sync -----
+    function subscribeToRoom() {
+      if (!db || !currentUser) return;
+      if (unsubRoom) unsubRoom();
+      if (unsubHistory) unsubHistory();
+
+      const roomRef = doc(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}`);
+      unsubRoom = onSnapshot(roomRef, (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (data.lifeTotals) {
+          lifeTotals = { ...lifeTotals, ...data.lifeTotals };
+          updateLifeUI();
+        }
+        if (data.lastCard && data.lastCard.imageUrl) {
+          const isNew = !historyItems.length || historyItems[0].ts !== data.lastCard.ts;
+          if (isNew) {
+            historyItems.unshift(data.lastCard);
+            renderHistory();
+            displayCard(data.lastCard, true);
+          }
+        }
+      }, (err) => console.error('Room snapshot error:', err));
+
+      connDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0';
+    }
+
+    async function initFirebase() {
+      if (typeof __firebase_config === 'undefined') {
+        connDot.className = 'w-2.5 h-2.5 rounded-full bg-zinc-500 shrink-0';
+        return;
+      }
+      try {
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          const cred = await signInWithCustomToken(auth, __initial_auth_token);
+          currentUser = cred.user;
+        } else {
+          const cred = await signInAnonymously(auth);
+          currentUser = cred.user;
+        }
+        subscribeToRoom();
+      } catch (err) {
+        console.warn('Firebase init skipped:', err);
+        connDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 shrink-0';
+      }
+    }
+
+    // ----- UI Event Listeners -----
+    tiltModeBtn.addEventListener('click', () => {
+      unlockAudio();
+      tiltMode = !tiltMode;
+      tiltModeBtn.textContent = tiltMode ? '45° Stand' : 'Flat';
+      tiltModeBtn.className = tiltMode
+        ? 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-600/20 text-amber-300 border border-amber-500/40 transition'
+        : 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition';
+      guideBox.style.transform = tiltMode ? 'perspective(550px) rotateX(28deg)' : '';
+      showToast(tiltMode ? '45° Stand mode: trapezoid de-skew ON' : 'Flat mode: overhead crop ON');
+    });
+
+    autoScanBtn.addEventListener('click', () => {
+      unlockAudio();
+      autoScanEnabled = !autoScanEnabled;
+      autoScanBtn.textContent = autoScanEnabled ? 'Auto: ON' : 'Auto: OFF';
+      autoScanBtn.className = autoScanEnabled
+        ? 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/40 transition'
+        : 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700 transition';
+    });
+
+    muteToggleBtn.addEventListener('click', () => {
+      unlockAudio();
+      muted = !muted;
+      muteIcon.textContent = muted ? '🔇' : '🔊';
+    });
+
+    // Life Tracker Modal
+    document.querySelectorAll('[data-life-open]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        unlockAudio();
+        lifeModal.classList.remove('hidden');
+      });
+    });
+    closeLifeBtn.addEventListener('click', () => lifeModal.classList.add('hidden'));
+    resetLifeBtn.addEventListener('click', () => {
+      lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
+      syncLifeTotals();
+    });
+    document.querySelectorAll('[data-life-delta]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = btn.getAttribute('data-player');
+        const delta = parseInt(btn.getAttribute('data-life-delta'), 10);
+        lifeTotals[p] = (lifeTotals[p] || 40) + delta;
+        syncLifeTotals();
+      });
+    });
+
+    // Room Pairing Modal
+    roomBtn.addEventListener('click', () => {
+      pairRoomInput.value = roomCode;
+      selectedSeatTemp = mySeat;
+      document.querySelectorAll('.seat-btn').forEach((b) => {
+        const active = b.getAttribute('data-seat') === selectedSeatTemp;
+        b.className = active
+          ? 'seat-btn py-2 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300'
+          : 'seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300';
+      });
+      pairModal.classList.remove('hidden');
+    });
+    document.querySelectorAll('.seat-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedSeatTemp = btn.getAttribute('data-seat');
+        document.querySelectorAll('.seat-btn').forEach((b) => {
+          const active = b.getAttribute('data-seat') === selectedSeatTemp;
+          b.className = active
+            ? 'seat-btn py-2 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300'
+            : 'seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300';
+        });
+      });
+    });
+    pairCancelBtn.addEventListener('click', () => pairModal.classList.add('hidden'));
+    pairSaveBtn.addEventListener('click', () => {
+      const next = pairRoomInput.value.trim().toUpperCase();
+      if (next) roomCode = next;
+      mySeat = selectedSeatTemp;
+      updateHeaderUI();
+      pairModal.classList.add('hidden');
+      subscribeToRoom();
+      showToast(`Joined Room ${roomCode} as ${PLAYER_META[mySeat].label}`);
+    });
+
+    // DB Import Modal
+    openDbBtn.addEventListener('click', () => importModal.classList.remove('hidden'));
+    closeDbBtn.addEventListener('click', () => importModal.classList.add('hidden'));
+    loadOnnxDbBtn.addEventListener('click', loadOnnxDatabase);
+
+    // ----- Init -----
+    window.addEventListener('DOMContentLoaded', () => {
+      updateHeaderUI();
+      updateLifeUI();
+      renderHistory();
+      startCamera();
+      startAutoScanLoop();
+      initFirebase();
+    });
+  </script>
+</body>
+</html>
