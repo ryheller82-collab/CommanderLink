@@ -1324,16 +1324,80 @@
       if (!clean) return;
       showToast(`Looking up "${clean}"…`);
       try {
-        // First try Scryfall token search (e.g. "Treasure", "Zombie", "Spirit")
-        let card = null;
-        const tokResp = await fetch(
-          `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token ${clean}`)}`
-        );
-        if (tokResp.ok) {
-          const tokData = await tokResp.json();
-          if (tokData.data && tokData.data.length) card = tokData.data[0];
+        // Parse spoken P/T, keywords, and colors into Scryfall syntax
+        let text = clean.toLowerCase();
+        const wordNums = { zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10' };
+        Object.entries(wordNums).forEach(([w, n]) => {
+          text = text.replace(new RegExp(`\\b${w}\\b`, 'g'), n);
+        });
+
+        const parts = ['t:token'];
+
+        // 1. Power / Toughness: matches "1/1", "1 / 1", "1 1", "1 by 1", or "11" (common STT for "1/1")
+        let ptMatch = text.match(/\b(\d+)\s*(?:\/|by|-|\s)\s*(\d+)\b/);
+        if (ptMatch) {
+          parts.push(`pow=${ptMatch[1]}`, `tou=${ptMatch[2]}`);
+          text = text.replace(ptMatch[0], ' ');
+        } else {
+          const compactPt = text.match(/\b([1-9])\1\b/); // e.g. "11" -> 1/1, "22" -> 2/2, "33" -> 3/3
+          if (compactPt) {
+            parts.push(`pow=${compactPt[1]}`, `tou=${compactPt[1]}`);
+            text = text.replace(compactPt[0], ' ');
+          }
         }
-        // Fallback to fuzzy card search if no token matched
+
+        // 2. Common keywords / traits
+        const keywords = [
+          'first strike', 'double strike', 'flying', 'lifelink', 'vigilance',
+          'trample', 'haste', 'deathtouch', 'menace', 'reach', 'hexproof',
+          'indestructible', 'defender', 'flash'
+        ];
+        keywords.forEach((kw) => {
+          const re = new RegExp(`\\b${kw}\\b`, 'i');
+          if (re.test(text)) {
+            parts.push(`kw:"${kw}"`);
+            text = text.replace(re, ' ');
+          }
+        });
+
+        // 3. Colors
+        const colors = { white: 'w', blue: 'u', black: 'b', red: 'r', green: 'g', colorless: 'c' };
+        Object.entries(colors).forEach(([name, code]) => {
+          const re = new RegExp(`\\b${name}\\b`, 'i');
+          if (re.test(text)) {
+            parts.push(`c=${code}`);
+            text = text.replace(re, ' ');
+          }
+        });
+
+        // Remaining words are the token name/type (e.g. "soldier", "spirit", "treasure")
+        const remainder = text.replace(/\btoken\b/g, ' ').replace(/\s+/g, ' ').trim();
+        if (remainder) parts.push(remainder);
+
+        const smartQuery = parts.join(' ');
+        let card = null;
+
+        // First try the smart Scryfall token query
+        const smartResp = await fetch(
+          `https://api.scryfall.com/cards/search?q=${encodeURIComponent(smartQuery)}`
+        );
+        if (smartResp.ok) {
+          const smartData = await smartResp.json();
+          if (smartData.data && smartData.data.length) card = smartData.data[0];
+        }
+
+        // Fallback to simple token search if smart query had no match
+        if (!card && remainder) {
+          const tokResp = await fetch(
+            `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token ${remainder}`)}`
+          );
+          if (tokResp.ok) {
+            const tokData = await tokResp.json();
+            if (tokData.data && tokData.data.length) card = tokData.data[0];
+          }
+        }
+
+        // Final fallback to fuzzy card search
         if (!card) {
           const fuzzResp = await fetch(
             `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(clean)}`
