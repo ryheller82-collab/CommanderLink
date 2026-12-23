@@ -746,11 +746,11 @@
 
           cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
           cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
-          // Dark-border detector: adaptive threshold isolates the black MTG card border against any table surface
-          cv.adaptiveThreshold(blurred, edges, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 15, 6);
-          const kClose = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
-          cv.morphologyEx(edges, edges, cv.MORPH_CLOSE, kClose);
-          kClose.delete();
+          // Clean Canny edge detector + dilation to keep the outer card border solid
+          cv.Canny(blurred, edges, 45, 130);
+          const kDilate = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5, 5));
+          cv.dilate(edges, edges, kDilate);
+          kDilate.delete();
           cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
 
           let bestQuad = null;
