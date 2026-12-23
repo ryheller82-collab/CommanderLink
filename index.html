@@ -152,6 +152,10 @@
     <button id="open-db-btn" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 border border-zinc-700 text-xs font-bold text-zinc-200 transition shrink-0">
       DB (<span id="db-count-badge">0</span>)
     </button>
+    <button id="token-print-btn" type="button" title="Tap to pair Netum NT-861 • Hold to speak & print a token"
+      class="px-3 py-2 rounded-xl bg-purple-700/80 hover:bg-purple-600 active:scale-95 border border-purple-500/60 text-xs font-bold text-white transition shrink-0 select-none touch-none">
+      🖨️ Token
+    </button>
   </footer>
 
   <!-- Full-Screen 2x2 Commander Life Tracker Modal -->
@@ -302,7 +306,7 @@
     const searchInput = document.getElementById('search-input');
     const openDbBtn = document.getElementById('open-db-btn');
     const dbCountBadge = document.getElementById('db-count-badge');
-
+    const tokenPrintBtn = document.getElementById('token-print-btn');
     const lifeModal = document.getElementById('life-modal');
     const closeLifeBtn = document.getElementById('close-life-btn');
     const resetLifeBtn = document.getElementById('reset-life-btn');
@@ -1166,6 +1170,235 @@
       unlockAudio();
       clearDisplayedCard();
     });
+
+    // ----- Netum NT-861 Bluetooth Thermal Printer + Voice Token Print -----
+    let btPrinterDevice = null;
+    let btPrinterChar = null;
+    let tokenHoldTimer = null;
+    let tokenDidHold = false;
+
+    const BLE_PRINTER_SERVICES = [
+      '000018f0-0000-1000-8000-00805f9b34fb',
+      'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+      '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+      '0000ff00-0000-1000-8000-00805f9b34fb',
+      '0000ae30-0000-1000-8000-00805f9b34fb',
+    ];
+
+    async function connectBtPrinter() {
+      if (!navigator.bluetooth) {
+        showToast('Web Bluetooth not supported (use Chrome on Android/Desktop)');
+        return false;
+      }
+      try {
+        showToast('Select your Netum NT-861…');
+        btPrinterDevice = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: BLE_PRINTER_SERVICES,
+        });
+        const server = await btPrinterDevice.gatt.connect();
+        const services = await server.getPrimaryServices();
+        btPrinterChar = null;
+        for (const svc of services) {
+          const chars = await svc.getCharacteristics();
+          for (const ch of chars) {
+            if (ch.properties.write || ch.properties.writeWithoutResponse) {
+              btPrinterChar = ch;
+              break;
+            }
+          }
+          if (btPrinterChar) break;
+        }
+        if (!btPrinterChar) {
+          throw new Error('No writable Bluetooth characteristic found');
+        }
+        tokenPrintBtn.classList.remove('bg-purple-700/80', 'border-purple-500/60');
+        tokenPrintBtn.classList.add('bg-emerald-700', 'border-emerald-400');
+        showToast(`Connected: ${btPrinterDevice.name || 'NT-861'}`);
+        return true;
+      } catch (err) {
+        console.warn('BT connect error:', err);
+        showToast(err.name === 'NotFoundError' ? 'Pairing cancelled' : `BT error: ${err.message}`);
+        return false;
+      }
+    }
+
+    async function sendEscPosBytes(bytes) {
+      if (!btPrinterChar) return;
+      const chunkSize = 180; // Safe BLE MTU chunk size
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        const chunk = bytes.slice(i, i + chunkSize);
+        if (btPrinterChar.properties.writeWithoutResponse) {
+          await btPrinterChar.writeValueWithoutResponse(chunk);
+        } else {
+          await btPrinterChar.writeValue(chunk);
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    }
+
+    async function printImageCardSize(imgUrl, label) {
+      if (!btPrinterChar) {
+        const ok = await connectBtPrinter();
+        if (!ok) return;
+      }
+      showToast(`Printing ${label}…`);
+
+      // Load card/token image (CORS-enabled from Scryfall)
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not load token image'));
+        el.src = imgUrl;
+      });
+
+      // Standard MTG card width on 203 DPI thermal printer: 63mm ≈ 504px (multiple of 8)
+      const targetW = 504;
+      const targetH = Math.round(targetW * (88 / 63));
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = targetW;
+      pCanvas.height = targetH;
+      const pCtx = pCanvas.getContext('2d');
+      pCtx.fillStyle = '#FFFFFF';
+      pCtx.fillRect(0, 0, targetW, targetH);
+      pCtx.drawImage(img, 0, 0, targetW, targetH);
+
+      // Floyd-Steinberg dithering to crisp 1-bit B&W
+      const imgData = pCtx.getImageData(0, 0, targetW, targetH);
+      const d = imgData.data;
+      const gray = new Float32Array(targetW * targetH);
+      for (let i = 0; i < gray.length; i++) {
+        const p = i * 4;
+        gray[i] = d[p] * 0.299 + d[p + 1] * 0.587 + d[p + 2] * 0.114;
+      }
+      for (let y = 0; y < targetH; y++) {
+        for (let x = 0; x < targetW; x++) {
+          const idx = y * targetW + x;
+          const oldVal = gray[idx];
+          const newVal = oldVal < 128 ? 0 : 255;
+          const err = oldVal - newVal;
+          gray[idx] = newVal;
+          if (x + 1 < targetW) gray[idx + 1] += err * (7 / 16);
+          if (y + 1 < targetH) {
+            if (x > 0) gray[idx + targetW - 1] += err * (3 / 16);
+            gray[idx + targetW] += err * (5 / 16);
+            if (x + 1 < targetW) gray[idx + targetW + 1] += err * (1 / 16);
+          }
+        }
+      }
+
+      // Build ESC/POS GS v 0 raster command
+      const widthBytes = targetW / 8;
+      const xL = widthBytes & 0xff;
+      const xH = (widthBytes >> 8) & 0xff;
+      const yL = targetH & 0xff;
+      const yH = (targetH >> 8) & 0xff;
+
+      const header = [0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH];
+      const raster = new Uint8Array(widthBytes * targetH);
+      for (let y = 0; y < targetH; y++) {
+        for (let bx = 0; bx < widthBytes; bx++) {
+          let byte = 0;
+          for (let bit = 0; bit < 8; bit++) {
+            const x = bx * 8 + bit;
+            if (gray[y * targetW + x] === 0) byte |= 0x80 >> bit;
+          }
+          raster[y * widthBytes + bx] = byte;
+        }
+      }
+      // Feed 4 lines + partial cut
+      const footer = [0x0a, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x01];
+
+      const payload = new Uint8Array(header.length + raster.length + footer.length);
+      payload.set(header, 0);
+      payload.set(raster, header.length);
+      payload.set(footer, header.length + raster.length);
+
+      await sendEscPosBytes(payload);
+      showToast(`Printed ${label}!`);
+    }
+
+    async function fetchAndPrintTokenByName(spoken) {
+      const clean = spoken.trim();
+      if (!clean) return;
+      showToast(`Looking up "${clean}"…`);
+      try {
+        // First try Scryfall token search (e.g. "Treasure", "Zombie", "Spirit")
+        let card = null;
+        const tokResp = await fetch(
+          `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token ${clean}`)}`
+        );
+        if (tokResp.ok) {
+          const tokData = await tokResp.json();
+          if (tokData.data && tokData.data.length) card = tokData.data[0];
+        }
+        // Fallback to fuzzy card search if no token matched
+        if (!card) {
+          const fuzzResp = await fetch(
+            `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(clean)}`
+          );
+          if (fuzzResp.ok) card = await fuzzResp.json();
+        }
+        if (!card) throw new Error(`No token found for "${clean}"`);
+
+        const imgUrl =
+          (card.image_uris && card.image_uris.normal) ||
+          (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
+        if (!imgUrl) throw new Error('No image available');
+
+        await printImageCardSize(imgUrl, card.name);
+      } catch (err) {
+        showToast(err.message || 'Token print failed');
+      }
+    }
+
+    function startVoiceTokenPrint() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast('Voice recognition not supported in this browser');
+        return;
+      }
+      const rec = new SpeechRec();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+
+      tokenPrintBtn.textContent = '🎤 Listening…';
+      tokenPrintBtn.classList.add('animate-pulse');
+      showToast('Say a token name (e.g. "Treasure")…');
+
+      rec.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        fetchAndPrintTokenByName(transcript);
+      };
+      rec.onerror = () => showToast('Could not hear token name');
+      rec.onend = () => {
+        tokenPrintBtn.textContent = '🖨️ Token';
+        tokenPrintBtn.classList.remove('animate-pulse');
+      };
+      rec.start();
+    }
+
+    const onTokenPressStart = () => {
+      unlockAudio();
+      tokenDidHold = false;
+      tokenHoldTimer = setTimeout(() => {
+        tokenDidHold = true;
+        startVoiceTokenPrint();
+      }, 450);
+    };
+    const onTokenPressEnd = () => {
+      clearTimeout(tokenHoldTimer);
+      if (!tokenDidHold) {
+        // Short tap connects/pairs the Netum NT-861
+        connectBtPrinter();
+      }
+    };
+
+    tokenPrintBtn.addEventListener('pointerdown', onTokenPressStart);
+    tokenPrintBtn.addEventListener('pointerup', onTokenPressEnd);
+    tokenPrintBtn.addEventListener('pointercancel', () => clearTimeout(tokenHoldTimer));
 
     // ----- Init -----
     window.addEventListener('DOMContentLoaded', () => {
