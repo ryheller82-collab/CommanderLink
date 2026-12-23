@@ -89,6 +89,11 @@
       <div id="cast-badge" class="hidden absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur bg-blue-600/90 text-white">
         P1
       </div>
+
+      <!-- Dismiss / Next Scan Button (bottom-right of main card display) -->
+      <button id="clear-card-btn" type="button" class="hidden absolute bottom-3 right-3 z-30 px-3 py-1.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 active:scale-95 border border-zinc-600/80 text-xs font-bold text-white shadow-xl backdrop-blur transition">
+        ✕ Scan Next
+      </button>
     </div>
 
     <!-- Floating Toast -->
@@ -272,6 +277,7 @@
     const emptyState = document.getElementById('empty-state');
     const mainCardImg = document.getElementById('main-card-img');
     const castBadge = document.getElementById('cast-badge');
+    const clearCardBtn = document.getElementById('clear-card-btn');
     const toastEl = document.getElementById('toast');
 
     const historyStrip = document.getElementById('history-strip');
@@ -422,6 +428,16 @@
       cardFrame.className = `relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 ${meta.border} shadow-2xl flex items-center justify-center transition-colors duration-300`;
       castBadge.textContent = `${meta.label}${card.name ? ' • ' + card.name : ''}`;
       castBadge.className = `absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur ${meta.badge}`;
+      clearCardBtn.classList.remove('hidden');
+    }
+
+    function clearDisplayedCard() {
+      displayLockUntil = 0;
+      mainCardImg.classList.add('hidden');
+      castBadge.classList.add('hidden');
+      clearCardBtn.classList.add('hidden');
+      cardFrame.className = 'relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300';
+      statusPill.textContent = 'Ready — center card in box';
     }
 
     function renderHistory() {
@@ -818,9 +834,7 @@
         if (avgDiff > MOTION_THRESHOLD) {
           lastMotionTime = now;
           if (!mainCardImg.classList.contains('hidden')) {
-            mainCardImg.classList.add('hidden');
-            castBadge.classList.add('hidden');
-            cardFrame.className = 'relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300';
+            clearDisplayedCard();
           }
           if (ortSession) statusPill.textContent = 'Hold steady…';
           return;
@@ -1010,6 +1024,13 @@
     openDbBtn.addEventListener('click', () => importModal.classList.remove('hidden'));
     closeDbBtn.addEventListener('click', () => importModal.classList.add('hidden'));
     loadOnnxDbBtn.addEventListener('click', loadOnnxDatabase);
+
+    // Dismiss displayed card early to return to camera guide
+    clearCardBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      clearDisplayedCard();
+    });
 
     // ----- Init -----
     window.addEventListener('DOMContentLoaded', () => {
