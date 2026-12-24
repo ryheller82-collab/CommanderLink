@@ -59,7 +59,7 @@
   <main class="relative flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 overflow-hidden">
     <div id="card-frame" class="relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300">
       <!-- Live Camera Feed -->
-      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-contain"></video>
+      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
 
       <!-- Dynamic Card-Lock Overlay (replaces static visible guide box) -->
       <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
@@ -378,8 +378,8 @@
     let embedMatrix = null; // Float32Array (N * EMBED_DIM)
     let embedMeta = [];     // Array of { name, imageUrl }
     const EMBED_DIM = 576;
-    const EMBED_SIM_THRESHOLD = 0.75;
-    const EMBED_SIM_MARGIN = 0.025;
+    const EMBED_SIM_THRESHOLD = 0.70;
+    const EMBED_SIM_MARGIN = 0.015;
 
     // Firebase Sync
     let db = null;
@@ -726,7 +726,7 @@
       const vRect = videoEl.getBoundingClientRect();
       const gRect = guideBox.getBoundingClientRect();
 
-      const dispScale = Math.min(vRect.width / vw, vRect.height / vh);
+      const dispScale = Math.max(vRect.width / vw, vRect.height / vh);
       const dispW = vw * dispScale;
       const dispH = vh * dispScale;
       const offX = (vRect.width - dispW) / 2;
