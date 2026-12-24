@@ -62,11 +62,11 @@
       <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
 
       <!-- Dynamic Card-Lock Overlay (replaces static visible guide box) -->
-      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-end pb-4">
-        <div id="guide-box" class="hidden relative aspect-[63/88] h-[65%] max-w-[78%] max-h-[68%] rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors duration-200"></div>
+      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
+        <div id="guide-box" class="relative aspect-[63/88] h-[65%] max-w-[78%] max-h-[68%] rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors duration-200"></div>
         <canvas id="detect-overlay" class="pointer-events-none absolute inset-0 w-full h-full"></canvas>
         <div id="status-pill" class="relative z-10 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
-          Ready — point at any card
+          Ready — center card in box
         </div>
       </div>
 
