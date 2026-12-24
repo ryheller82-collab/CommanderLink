@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
   <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
@@ -43,6 +44,9 @@
     </div>
 
     <div class="flex items-center gap-1.5">
+      <button id="scan-mode-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition" title="Switch between Visual ONNX and 90° CW Title OCR">
+        Visual
+      </button>
       <button id="tilt-mode-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition" title="Toggle Flat vs 45° Stand Perspective">
         Flat
       </button>
@@ -61,16 +65,14 @@
       <!-- Live Camera Feed -->
       <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
 
-      <!-- Compact Scan Target Guide Box (fits comfortably inside camera view) -->
-      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4">
+      <!-- Dynamic Card-Lock Overlay (replaces static visible guide box) -->
+      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
         <div id="guide-box" class="relative aspect-[63/88] h-[65%] max-w-[78%] max-h-[68%] rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors duration-200">
-          <!-- Corner accents -->
-          <div class="absolute -top-0.5 -left-0.5 w-5 h-5 border-t-4 border-l-4 border-emerald-400 rounded-tl-lg"></div>
-          <div class="absolute -top-0.5 -right-0.5 w-5 h-5 border-t-4 border-r-4 border-emerald-400 rounded-tr-lg"></div>
-          <div class="absolute -bottom-0.5 -left-0.5 w-5 h-5 border-b-4 border-l-4 border-emerald-400 rounded-bl-lg"></div>
-          <div class="absolute -bottom-0.5 -right-0.5 w-5 h-5 border-b-4 border-r-4 border-emerald-400 rounded-br-lg"></div>
+          <!-- 90° CW Rotated Title Reader Strip (right side, vertical) -->
+          <div id="title-ocr-box" class="hidden absolute top-[6%] bottom-[6%] right-[4%] w-[16%] rounded-md border-2 border-amber-400 bg-amber-400/10"></div>
         </div>
-        <div id="status-pill" class="mt-3 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
+        <canvas id="detect-overlay" class="pointer-events-none absolute inset-0 w-full h-full"></canvas>
+        <div id="status-pill" class="relative z-10 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
           Ready — center card in box
         </div>
       </div>
@@ -291,6 +293,7 @@
     const headerRoom = document.getElementById('header-room');
     const headerSide = document.getElementById('header-side');
     const roomBtn = document.getElementById('room-btn');
+    const scanModeBtn = document.getElementById('scan-mode-btn');
     const tiltModeBtn = document.getElementById('tilt-mode-btn');
     const autoScanBtn = document.getElementById('auto-scan-btn');
     const muteToggleBtn = document.getElementById('mute-toggle-btn');
@@ -299,6 +302,9 @@
     const cardFrame = document.getElementById('card-frame');
     const videoEl = document.getElementById('camera-video');
     const guideBox = document.getElementById('guide-box');
+    const titleOcrBox = document.getElementById('title-ocr-box');
+    const detectOverlay = document.getElementById('detect-overlay');
+    const detectOverlayCtx = detectOverlay.getContext('2d');
     const statusPill = document.getElementById('status-pill');
     const emptyState = document.getElementById('empty-state');
     const mainCardImg = document.getElementById('main-card-img');
@@ -358,6 +364,8 @@
 
     let autoScanEnabled = true;
     let tiltMode = false; // false = Flat (overhead), true = 45° Stand (trapezoid de-skew)
+    let titleOcrMode = false; // false = Visual ONNX, true = 90° CW Title OCR (Tesseract.js)
+    let ocrWorker = null;
     let isMatching = false;
     let prevFrameData = null;
     let lastMotionTime = 0;
@@ -381,8 +389,8 @@
     let embedMatrix = null; // Float32Array (N * EMBED_DIM)
     let embedMeta = [];     // Array of { name, imageUrl }
     const EMBED_DIM = 576;
-    const EMBED_SIM_THRESHOLD = 0.75;
-    const EMBED_SIM_MARGIN = 0.025;
+    const EMBED_SIM_THRESHOLD = 0.70;
+    const EMBED_SIM_MARGIN = 0.015;
 
     // Firebase Sync
     let db = null;
@@ -622,10 +630,11 @@
             zoomSlider.min = caps.zoom.min;
             zoomSlider.max = Math.min(caps.zoom.max, 4);
             zoomSlider.step = caps.zoom.step || 0.1;
-            const zCur = cameraTrack.getSettings().zoom || caps.zoom.min;
-            currentZoom = zCur;
-            zoomSlider.value = zCur;
-            zoomVal.textContent = `${Number(zCur).toFixed(1)}x`;
+            const zMin = caps.zoom.min;
+            currentZoom = zMin;
+            zoomSlider.value = zMin;
+            zoomVal.textContent = `${Number(zMin).toFixed(1)}x`;
+            await cameraTrack.applyConstraints({ advanced: [{ zoom: zMin }] }).catch(() => {});
           } else {
             hasHardwareZoom = false;
             zoomSlider.min = 1;
@@ -719,144 +728,96 @@
       const vh = videoEl.videoHeight;
       if (!vw || !vh) return null;
 
-      // Map guide box area inside the video feed and trim 6% off each edge
+      // Clear any previous overlay drawing
+      if (detectOverlay && detectOverlayCtx) {
+        detectOverlayCtx.clearRect(0, 0, detectOverlay.width, detectOverlay.height);
+      }
+
+      // Compute the exact area inside the centered #guide-box mapped to video coordinates
       const vRect = videoEl.getBoundingClientRect();
       const gRect = guideBox.getBoundingClientRect();
-      const scale = Math.max(vRect.width / vw, vRect.height / vh);
-      const dispW = vw * scale;
-      const dispH = vh * scale;
+
+      const dispScale = Math.max(vRect.width / vw, vRect.height / vh);
+      const dispW = vw * dispScale;
+      const dispH = vh * dispScale;
       const offX = (vRect.width - dispW) / 2;
       const offY = (vRect.height - dispH) / 2;
 
-      // getBoundingClientRect() already includes CSS scale() on videoEl when using digital zoom
-      let sx = (gRect.left - vRect.left - offX) / scale;
-      let sy = (gRect.top - vRect.top - offY) / scale;
-      let sw = gRect.width / scale;
-      let sh = gRect.height / scale;
+      // Account for digital zoom (transform: scale) if hardware zoom is not available
+      const z = hasHardwareZoom ? 1 : currentZoom;
+      const gx = (gRect.left - vRect.left - vRect.width / 2) / z + vRect.width / 2;
+      const gy = (gRect.top - vRect.top - vRect.height / 2) / z + vRect.height / 2;
+      const gw = gRect.width / z;
+      const gh = gRect.height / z;
 
-      const trimX = sw * 0.06;
-      const trimY = sh * 0.06;
-      sx = Math.max(0, sx + trimX);
-      sy = Math.max(0, sy + trimY);
-      sw = Math.min(vw - sx, sw - trimX * 2);
-      sh = Math.min(vh - sy, sh - trimY * 2);
+      const sx = Math.max(0, (gx - offX) / dispScale);
+      const sy = Math.max(0, (gy - offY) / dispScale);
+      const sw = Math.min(vw - sx, gw / dispScale);
+      const sh = Math.min(vh - sy, gh / dispScale);
 
       cropCanvas.width = 224;
       cropCanvas.height = 224;
+      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
 
-      if (!tiltMode) {
-        // Flat overhead mode: direct square crop
-        cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
-      } else if (window.cv && cv.Mat) {
-        // 45° Stand mode with OpenCV.js 4-point perspective warp (homography)
-        cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
-        let src = null, gray = null, blurred = null, edges = null, contours = null, hierarchy = null;
-        let srcTri = null, dstTri = null, M = null, warped = null;
-        try {
-          src = cv.imread(cropCanvas);
-          gray = new cv.Mat();
-          blurred = new cv.Mat();
-          edges = new cv.Mat();
-          contours = new cv.MatVector();
-          hierarchy = new cv.Mat();
+      // In 45° Stand mode, de-skew the trapezoid back into a flat 224x224 card using OpenCV.js
+      if (tiltMode) {
+        if (window.cv && typeof cv.getPerspectiveTransform === 'function') {
+          let src = null, dst = null, srcTri = null, dstTri = null, M = null;
+          try {
+            // Pull a slightly wider bottom edge so the tilted bottom corners aren't clipped
+            const padX = sw * 0.08;
+            const wsx = Math.max(0, sx - padX);
+            const wsw = Math.min(vw - wsx, sw + padX * 2);
+            cropCtx.drawImage(videoEl, wsx, sy, wsw, sh, 0, 0, 224, 224);
 
-          cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-          cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
-          cv.Canny(blurred, edges, 50, 150);
-          cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-
-          // Find largest 4-corner contour (the card)
-          let bestQuad = null;
-          let maxArea = 224 * 224 * 0.2;
-          for (let i = 0; i < contours.size(); i++) {
-            const cnt = contours.get(i);
-            const area = cv.contourArea(cnt);
-            if (area > maxArea) {
-              const peri = cv.arcLength(cnt, true);
-              const approx = new cv.Mat();
-              cv.approxPolyDP(cnt, approx, 0.03 * peri, true);
-              if (approx.rows === 4) {
-                if (bestQuad) bestQuad.delete();
-                bestQuad = approx;
-                maxArea = area;
-              } else {
-                approx.delete();
-              }
-            }
-            cnt.delete();
+            src = cv.imread(cropCanvas);
+            dst = new cv.Mat();
+            // Approximate the tilted card trapezoid inside the guide crop (narrower top, wider bottom)
+            const inset = 36; // pixels pinched inward at top-left & top-right
+            srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+              inset, 0,
+              224 - inset, 0,
+              224, 224,
+              0, 224,
+            ]);
+            dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+              0, 0,
+              224, 0,
+              224, 224,
+              0, 224,
+            ]);
+            M = cv.getPerspectiveTransform(srcTri, dstTri);
+            cv.warpPerspective(src, dst, M, new cv.Size(224, 224));
+            cv.imshow(cropCanvas, dst);
+          } catch (err) {
+            console.warn('45° de-skew skipped:', err);
+          } finally {
+            if (src) src.delete();
+            if (dst) dst.delete();
+            if (srcTri) srcTri.delete();
+            if (dstTri) dstTri.delete();
+            if (M) M.delete();
           }
-
-          let pts;
-          if (bestQuad) {
-            const rawPts = [];
-            for (let i = 0; i < 4; i++) {
-              rawPts.push({ x: bestQuad.data32S[i * 2], y: bestQuad.data32S[i * 2 + 1] });
-            }
-            bestQuad.delete();
-            // Order corners: top-left, top-right, bottom-right, bottom-left
-            const sumSorted = [...rawPts].sort((a, b) => (a.x + a.y) - (b.x + b.y));
-            const diffSorted = [...rawPts].sort((a, b) => (a.y - a.x) - (b.y - b.x));
-            pts = [sumSorted[0], diffSorted[0], sumSorted[3], diffSorted[3]];
-          } else {
-            // Fallback calibrated 45° trapezoid corners
-            const inset = 224 * 0.16;
-            pts = [
-              { x: inset, y: 0 },
-              { x: 224 - inset, y: 0 },
-              { x: 224, y: 224 },
-              { x: 0, y: 224 }
-            ];
-          }
-
-          srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-            pts[0].x, pts[0].y,
-            pts[1].x, pts[1].y,
-            pts[2].x, pts[2].y,
-            pts[3].x, pts[3].y
-          ]);
-          dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-            0, 0,
-            224, 0,
-            224, 224,
-            0, 224
-          ]);
-          M = cv.getPerspectiveTransform(srcTri, dstTri);
-          warped = new cv.Mat();
-          cv.warpPerspective(src, warped, M, new cv.Size(224, 224), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
-          cv.imshow(cropCanvas, warped);
-        } catch (err) {
-          console.warn('OpenCV warp fallback:', err);
-        } finally {
-          [src, gray, blurred, edges, contours, hierarchy, srcTri, dstTri, M, warped].forEach((m) => {
-            if (m && typeof m.delete === 'function') m.delete();
-          });
-        }
-      } else {
-        // Fallback while OpenCV.js is still loading: scanline trapezoid -> flat 224x224 de-skew
-        const topInsetRatio = 0.16;
-        for (let y = 0; y < 224; y++) {
-          const t = y / 223;
-          const rowInset = sw * topInsetRatio * (1 - t);
-          const rowSx = sx + rowInset;
-          const rowSw = Math.max(1, sw - rowInset * 2);
-          const rowSy = sy + sh * t;
-          const rowSh = Math.max(1, sh / 224);
-          cropCtx.drawImage(videoEl, rowSx, rowSy, rowSw, rowSh, 0, y, 224, 1);
+        } else {
+          console.warn('OpenCV.js not loaded yet — 45° de-skew skipped');
         }
       }
 
-      const data = cropCtx.getImageData(0, 0, 224, 224).data;
+      const imageData = cropCtx.getImageData(0, 0, 224, 224).data;
       const floatData = new Float32Array(3 * 224 * 224);
-      const planeSize = 224 * 224;
       const mean = [0.485, 0.456, 0.406];
       const std = [0.229, 0.224, 0.225];
+      const pixelCount = 224 * 224;
 
-      for (let i = 0; i < planeSize; i++) {
-        const p = i * 4;
-        floatData[i] = (data[p] / 255 - mean[0]) / std[0];
-        floatData[planeSize + i] = (data[p + 1] / 255 - mean[1]) / std[1];
-        floatData[planeSize * 2 + i] = (data[p + 2] / 255 - mean[2]) / std[2];
+      for (let i = 0; i < pixelCount; i++) {
+        const r = imageData[i * 4] / 255;
+        const g = imageData[i * 4 + 1] / 255;
+        const b = imageData[i * 4 + 2] / 255;
+        floatData[i] = (r - mean[0]) / std[0];
+        floatData[pixelCount + i] = (g - mean[1]) / std[1];
+        floatData[2 * pixelCount + i] = (b - mean[2]) / std[2];
       }
+
       return new ort.Tensor('float32', floatData, [1, 3, 224, 224]);
     }
 
@@ -865,45 +826,107 @@
       const inputTensor = preprocessGuideCropToTensor();
       if (!inputTensor) return null;
 
-      const results = await ortSession.run({ input: inputTensor });
-      const raw = results.embedding.data;
+      const inputName = ortSession.inputNames[0];
+      const results = await ortSession.run({ [inputName]: inputTensor });
+      const outputName = ortSession.outputNames[0];
+      const emb = results[outputName].data;
 
-      // L2 normalize
+      // L2-normalize the embedding
       let normSq = 0;
-      for (let i = 0; i < EMBED_DIM; i++) normSq += raw[i] * raw[i];
-      const invNorm = 1 / (Math.sqrt(normSq) || 1);
+      for (let i = 0; i < EMBED_DIM; i++) normSq += emb[i] * emb[i];
+      const norm = Math.sqrt(normSq) || 1;
       const q = new Float32Array(EMBED_DIM);
-      for (let i = 0; i < EMBED_DIM; i++) q[i] = raw[i] * invNorm;
+      for (let i = 0; i < EMBED_DIM; i++) q[i] = emb[i] / norm;
 
-      let bestIdx = -1;
+      // Cosine similarity (dot product) against all card embeddings
+      const n = embedMeta.length;
       let bestScore = -1;
       let secondScore = -1;
-      const count = embedMeta.length;
+      let bestIdx = -1;
 
-      for (let c = 0; c < count; c++) {
-        const base = c * EMBED_DIM;
+      for (let row = 0; row < n; row++) {
+        const offset = row * EMBED_DIM;
         let dot = 0;
-        for (let i = 0; i < EMBED_DIM; i += 4) {
-          dot +=
-            q[i] * embedMatrix[base + i] +
-            q[i + 1] * embedMatrix[base + i + 1] +
-            q[i + 2] * embedMatrix[base + i + 2] +
-            q[i + 3] * embedMatrix[base + i + 3];
+        for (let i = 0; i < EMBED_DIM; i++) {
+          dot += q[i] * embedMatrix[offset + i];
         }
         if (dot > bestScore) {
           secondScore = bestScore;
           bestScore = dot;
-          bestIdx = c;
+          bestIdx = row;
         } else if (dot > secondScore) {
           secondScore = dot;
         }
       }
 
-      const margin = bestScore - Math.max(0, secondScore);
-      if (bestIdx >= 0 && bestScore >= EMBED_SIM_THRESHOLD && margin >= EMBED_SIM_MARGIN) {
-        return { ...embedMeta[bestIdx], score: bestScore, margin };
+      const best = bestIdx >= 0 ? embedMeta[bestIdx] : null;
+      if (best && bestScore >= EMBED_SIM_THRESHOLD && bestScore - secondScore >= EMBED_SIM_MARGIN) {
+        return { name: best.name, imageUrl: best.imageUrl, score: bestScore };
       }
-      return { name: null, candidate: bestIdx >= 0 ? embedMeta[bestIdx].name : '', score: bestScore, margin };
+      return { name: null, candidate: best ? best.name : null, score: bestScore };
+    }
+
+    async function matchCardWithTitleOcr() {
+      if (!window.Tesseract) return null;
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+      if (!vw || !vh) return null;
+
+      // Lazy-init Tesseract worker once
+      if (!ocrWorker) {
+        statusPill.textContent = 'Loading OCR…';
+        ocrWorker = await Tesseract.createWorker('eng');
+        await ocrWorker.setParameters({
+          tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,'- /",
+          tessedit_pageseg_mode: '7', // Single text line
+        });
+      }
+
+      const vRect = videoEl.getBoundingClientRect();
+      const tRect = titleOcrBox.getBoundingClientRect();
+      if (!tRect.width || !tRect.height) return null;
+
+      const dispScale = Math.max(vRect.width / vw, vRect.height / vh);
+      const dispW = vw * dispScale;
+      const dispH = vh * dispScale;
+      const offX = (vRect.width - dispW) / 2;
+      const offY = (vRect.height - dispH) / 2;
+
+      const z = hasHardwareZoom ? 1 : currentZoom;
+      const tx = (tRect.left - vRect.left - vRect.width / 2) / z + vRect.width / 2;
+      const ty = (tRect.top - vRect.top - vRect.height / 2) / z + vRect.height / 2;
+      const tw = tRect.width / z;
+      const th = tRect.height / z;
+
+      const sx = Math.max(0, (tx - offX) / dispScale);
+      const sy = Math.max(0, (ty - offY) / dispScale);
+      const sw = Math.min(vw - sx, tw / dispScale);
+      const sh = Math.min(vh - sy, th / dispScale);
+
+      // Rotate 90° counter-clockwise so the 90° CW card title is horizontal & readable for OCR
+      const outW = Math.round(sh);
+      const outH = Math.round(sw);
+      cropCanvas.width = outW;
+      cropCanvas.height = outH;
+      cropCtx.save();
+      cropCtx.translate(0, outH);
+      cropCtx.rotate(-Math.PI / 2);
+      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+      cropCtx.restore();
+
+      const { data } = await ocrWorker.recognize(cropCanvas);
+      const rawText = (data.text || '').replace(/\s+/g, ' ').trim();
+      if (rawText.length < 3) return { name: null, ocrText: rawText };
+
+      // Fuzzy match against Scryfall
+      const resp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(rawText)}`);
+      if (!resp.ok) return { name: null, ocrText: rawText };
+      const card = await resp.json();
+      const imageUrl =
+        (card.image_uris && card.image_uris.normal) ||
+        (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
+      if (!imageUrl) return { name: null, ocrText: rawText };
+      return { name: card.name, imageUrl, score: 1, ocrText: rawText };
     }
 
     // ----- Auto-Scan Motion Loop -----
@@ -946,41 +969,51 @@
           if (!mainCardImg.classList.contains('hidden')) {
             clearDisplayedCard();
           }
-          if (ortSession) statusPill.textContent = 'Hold steady…';
+          if (ortSession || titleOcrMode) statusPill.textContent = 'Hold steady…';
           return;
         }
 
         if (
-          ortSession &&
+          (titleOcrMode || ortSession) &&
           now - lastMotionTime >= SETTLE_DURATION_MS &&
           now - lastScanTimestamp >= SCAN_COOLDOWN_MS
         ) {
           isMatching = true;
-          statusPill.textContent = 'Scanning…';
+          statusPill.textContent = titleOcrMode ? 'Reading title…' : 'Scanning…';
           try {
-            const match = await matchCardWithOnnx();
+            const match = titleOcrMode ? await matchCardWithTitleOcr() : await matchCardWithOnnx();
             if (match && match.name) {
-              if (match.name === lastCandidateName) {
-                lastCandidateCount += 1;
-              } else {
-                lastCandidateName = match.name;
-                lastCandidateCount = 1;
-              }
-
-              if (lastCandidateCount >= 2) {
+              if (titleOcrMode) {
                 lastScanTimestamp = Date.now();
-                lastCandidateName = null;
-                lastCandidateCount = 0;
-                statusPill.textContent = `${match.name} (${Math.round(match.score * 100)}%)`;
+                statusPill.textContent = `OCR: ${match.name}`;
                 await broadcastCard(match);
               } else {
-                statusPill.textContent = `Confirming ${match.name}…`;
+                if (match.name === lastCandidateName) {
+                  lastCandidateCount += 1;
+                } else {
+                  lastCandidateName = match.name;
+                  lastCandidateCount = 1;
+                }
+
+                if (lastCandidateCount >= 2) {
+                  lastScanTimestamp = Date.now();
+                  lastCandidateName = null;
+                  lastCandidateCount = 0;
+                  statusPill.textContent = `${match.name} (${Math.round(match.score * 100)}%)`;
+                  await broadcastCard(match);
+                } else {
+                  statusPill.textContent = `Confirming ${match.name}…`;
+                }
               }
             } else if (match) {
               lastCandidateName = null;
               lastCandidateCount = 0;
-              const pct = Math.round(match.score * 100);
-              statusPill.textContent = match.candidate ? `Uncertain ${pct}%: ${match.candidate}` : 'No match — hold closer';
+              if (titleOcrMode) {
+                statusPill.textContent = match.ocrText ? `Read "${match.ocrText}" — no match` : 'Align title in yellow box';
+              } else {
+                const pct = Math.round(match.score * 100);
+                statusPill.textContent = match.candidate ? `Uncertain ${pct}%: ${match.candidate}` : 'No match — hold closer';
+              }
             }
           } catch (err) {
             console.error('Scan error:', err);
@@ -1090,6 +1123,18 @@
     }
 
     // ----- UI Event Listeners -----
+    scanModeBtn.addEventListener('click', () => {
+      unlockAudio();
+      titleOcrMode = !titleOcrMode;
+      scanModeBtn.textContent = titleOcrMode ? 'Title 90°' : 'Visual';
+      scanModeBtn.className = titleOcrMode
+        ? 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-600/20 text-amber-300 border border-amber-500/40 transition'
+        : 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition';
+      titleOcrBox.classList.toggle('hidden', !titleOcrMode);
+      statusPill.textContent = titleOcrMode ? 'Align sideways title in yellow box' : (ortSession ? 'Ready — center card in box' : 'Load DB to auto-scan');
+      showToast(titleOcrMode ? 'Title OCR mode (90° CW strip) ON' : 'Visual ONNX mode ON');
+    });
+
     tiltModeBtn.addEventListener('click', () => {
       unlockAudio();
       tiltMode = !tiltMode;
@@ -1238,15 +1283,16 @@
 
     async function sendEscPosBytes(bytes) {
       if (!btPrinterChar) return;
-      const chunkSize = 180; // Safe BLE MTU chunk size
+      const chunkSize = 100; // Smaller BLE chunks prevent NT-861 buffer overflow
       for (let i = 0; i < bytes.length; i += chunkSize) {
         const chunk = bytes.slice(i, i + chunkSize);
-        if (btPrinterChar.properties.writeWithoutResponse) {
-          await btPrinterChar.writeValueWithoutResponse(chunk);
-        } else {
+        if (btPrinterChar.properties.write) {
+          // Acknowledged writes let the printer pace us so bytes aren't dropped
           await btPrinterChar.writeValue(chunk);
+        } else {
+          await btPrinterChar.writeValueWithoutResponse(chunk);
+          await new Promise((r) => setTimeout(r, 25));
         }
-        await new Promise((r) => setTimeout(r, 15));
       }
     }
 
@@ -1301,34 +1347,38 @@
         }
       }
 
-      // Build ESC/POS GS v 0 raster command
+      // Initialize printer & center align
+      await sendEscPosBytes(new Uint8Array([0x1b, 0x40, 0x1b, 0x61, 0x01]));
+
+      // Send image in clean horizontal bands (24 rows each) so the NT-861 never drops bytes
       const widthBytes = targetW / 8;
       const xL = widthBytes & 0xff;
       const xH = (widthBytes >> 8) & 0xff;
-      const yL = targetH & 0xff;
-      const yH = (targetH >> 8) & 0xff;
+      const bandHeight = 24;
 
-      const header = [0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH];
-      const raster = new Uint8Array(widthBytes * targetH);
-      for (let y = 0; y < targetH; y++) {
-        for (let bx = 0; bx < widthBytes; bx++) {
-          let byte = 0;
-          for (let bit = 0; bit < 8; bit++) {
-            const x = bx * 8 + bit;
-            if (gray[y * targetW + x] === 0) byte |= 0x80 >> bit;
+      for (let y0 = 0; y0 < targetH; y0 += bandHeight) {
+        const h = Math.min(bandHeight, targetH - y0);
+        const yL = h & 0xff;
+        const yH = (h >> 8) & 0xff;
+        const band = new Uint8Array(8 + widthBytes * h);
+        band.set([0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH], 0);
+        for (let row = 0; row < h; row++) {
+          const y = y0 + row;
+          for (let bx = 0; bx < widthBytes; bx++) {
+            let byte = 0;
+            for (let bit = 0; bit < 8; bit++) {
+              const x = bx * 8 + bit;
+              if (gray[y * targetW + x] === 0) byte |= 0x80 >> bit;
+            }
+            band[8 + row * widthBytes + bx] = byte;
           }
-          raster[y * widthBytes + bx] = byte;
         }
+        await sendEscPosBytes(band);
       }
-      // Feed 4 lines + partial cut
-      const footer = [0x0a, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x01];
 
-      const payload = new Uint8Array(header.length + raster.length + footer.length);
-      payload.set(header, 0);
-      payload.set(raster, header.length);
-      payload.set(footer, header.length + raster.length);
-
-      await sendEscPosBytes(payload);
+      // Wait briefly for the print head to finish, then feed & cut cleanly (GS V 66 0)
+      await new Promise((r) => setTimeout(r, 250));
+      await sendEscPosBytes(new Uint8Array([0x0a, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00]));
       showToast(`Printed ${label}!`);
     }
 
