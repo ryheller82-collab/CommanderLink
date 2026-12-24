@@ -749,36 +749,46 @@
       cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
 
       // In 45° Stand mode, de-skew the trapezoid back into a flat 224x224 card using OpenCV.js
-      if (tiltMode && window.cv && typeof cv.getPerspectiveTransform === 'function') {
-        let src = null, dst = null, srcTri = null, dstTri = null, M = null;
-        try {
-          src = cv.imread(cropCanvas);
-          dst = new cv.Mat();
-          // Approximate the tilted card trapezoid inside the guide crop (narrower top, wider bottom)
-          const inset = 28; // pixels pinched inward at top-left & top-right
-          srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-            inset, 0,
-            224 - inset, 0,
-            224, 224,
-            0, 224,
-          ]);
-          dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-            0, 0,
-            224, 0,
-            224, 224,
-            0, 224,
-          ]);
-          M = cv.getPerspectiveTransform(srcTri, dstTri);
-          cv.warpPerspective(src, dst, M, new cv.Size(224, 224));
-          cv.imshow(cropCanvas, dst);
-        } catch (err) {
-          console.warn('45° de-skew skipped:', err);
-        } finally {
-          if (src) src.delete();
-          if (dst) dst.delete();
-          if (srcTri) srcTri.delete();
-          if (dstTri) dstTri.delete();
-          if (M) M.delete();
+      if (tiltMode) {
+        if (window.cv && typeof cv.getPerspectiveTransform === 'function') {
+          let src = null, dst = null, srcTri = null, dstTri = null, M = null;
+          try {
+            // Pull a slightly wider bottom edge so the tilted bottom corners aren't clipped
+            const padX = sw * 0.08;
+            const wsx = Math.max(0, sx - padX);
+            const wsw = Math.min(vw - wsx, sw + padX * 2);
+            cropCtx.drawImage(videoEl, wsx, sy, wsw, sh, 0, 0, 224, 224);
+
+            src = cv.imread(cropCanvas);
+            dst = new cv.Mat();
+            // Approximate the tilted card trapezoid inside the guide crop (narrower top, wider bottom)
+            const inset = 36; // pixels pinched inward at top-left & top-right
+            srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+              inset, 0,
+              224 - inset, 0,
+              224, 224,
+              0, 224,
+            ]);
+            dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+              0, 0,
+              224, 0,
+              224, 224,
+              0, 224,
+            ]);
+            M = cv.getPerspectiveTransform(srcTri, dstTri);
+            cv.warpPerspective(src, dst, M, new cv.Size(224, 224));
+            cv.imshow(cropCanvas, dst);
+          } catch (err) {
+            console.warn('45° de-skew skipped:', err);
+          } finally {
+            if (src) src.delete();
+            if (dst) dst.delete();
+            if (srcTri) srcTri.delete();
+            if (dstTri) dstTri.delete();
+            if (M) M.delete();
+          }
+        } else {
+          console.warn('OpenCV.js not loaded yet — 45° de-skew skipped');
         }
       }
 
