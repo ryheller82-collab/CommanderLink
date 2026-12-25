@@ -871,10 +871,10 @@
       const sh = Math.min(vh - sy, th / dispScale);
 
       // Rotate 90° counter-clockwise so the 90° CW card title is horizontal & readable for OCR
-      // Downscale to max 420px wide so Tesseract finishes 2-3x faster
+      // Downscale to max 600px wide so Tesseract finishes fast while keeping letters sharp
       const rawW = Math.round(sh);
       const rawH = Math.round(sw);
-      const maxOcrW = 420;
+      const maxOcrW = 600;
       const scale = rawW > maxOcrW ? maxOcrW / rawW : 1;
       const outW = Math.max(1, Math.round(rawW * scale));
       const outH = Math.max(1, Math.round(rawH * scale));
@@ -883,7 +883,8 @@
       cropCtx.save();
       cropCtx.translate(0, outH);
       cropCtx.rotate(-Math.PI / 2);
-      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, rawW * scale, rawH * scale);
+      // After -90° rotation, destination width maps to outH and destination height maps to outW
+      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, outH, outW);
       cropCtx.restore();
 
       const { data } = await ocrWorker.recognize(cropCanvas);
