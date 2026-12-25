@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MTG Commander 4-Player Card Scanner</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
-  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -44,9 +42,6 @@
     </div>
 
     <div class="flex items-center gap-1.5">
-      <button id="tilt-mode-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition" title="Toggle Flat vs 45° Stand Perspective">
-        Flat
-      </button>
       <button id="auto-scan-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/40 transition">
         Auto: ON
       </button>
@@ -63,14 +58,11 @@
       <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-contain"></video>
 
       <!-- Dynamic Card-Lock Overlay (Title OCR 90° CW Strip) -->
-      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
-        <div id="guide-box" class="relative aspect-[63/88] h-[65%] max-w-[78%] max-h-[68%] rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors duration-200">
-          <!-- 90° CW Rotated Title Reader Strip (right side, vertical) -->
-          <div id="title-ocr-box" class="absolute top-[6%] bottom-[6%] right-[4%] w-[16%] rounded-md border-2 border-amber-400 bg-amber-400/10"></div>
-        </div>
-        <canvas id="detect-overlay" class="pointer-events-none absolute inset-0 w-full h-full"></canvas>
+      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
+        <!-- Enlarged Centered 90° CW Rotated Title Reader Bar -->
+        <div id="title-ocr-box" class="relative w-[22%] min-w-[76px] max-w-[140px] h-[74%] rounded-xl border-4 border-amber-400 bg-amber-400/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"></div>
         <div id="status-pill" class="relative z-10 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
-          Align sideways title in yellow box
+          Align sideways title in yellow bar
         </div>
       </div>
 
@@ -158,9 +150,6 @@
       </div>
       <button id="token-print-btn" type="button" class="shrink-0 h-12 px-3 rounded-xl bg-purple-700/80 hover:bg-purple-600 border border-purple-500/60 text-xs font-bold text-white transition" title="Tap to pair Netum NT-861 • Long-press to speak token name">
         🖨️ Token
-      </button>
-      <button id="open-db-btn" type="button" class="shrink-0 h-12 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
-        DB (<span id="db-count-badge">0</span>)
       </button>
     </div>
   </footer>
@@ -290,18 +279,13 @@
     const headerRoom = document.getElementById('header-room');
     const headerSide = document.getElementById('header-side');
     const roomBtn = document.getElementById('room-btn');
-    const scanModeBtn = document.getElementById('scan-mode-btn');
-    const tiltModeBtn = document.getElementById('tilt-mode-btn');
     const autoScanBtn = document.getElementById('auto-scan-btn');
     const muteToggleBtn = document.getElementById('mute-toggle-btn');
     const muteIcon = document.getElementById('mute-icon');
 
     const cardFrame = document.getElementById('card-frame');
     const videoEl = document.getElementById('camera-video');
-    const guideBox = document.getElementById('guide-box');
     const titleOcrBox = document.getElementById('title-ocr-box');
-    const detectOverlay = document.getElementById('detect-overlay');
-    const detectOverlayCtx = detectOverlay.getContext('2d');
     const statusPill = document.getElementById('status-pill');
     const emptyState = document.getElementById('empty-state');
     const mainCardImg = document.getElementById('main-card-img');
@@ -312,8 +296,6 @@
     const toastEl = document.getElementById('toast');
 
     const historyStrip = document.getElementById('history-strip');
-    const openDbBtn = document.getElementById('open-db-btn');
-    const dbCountBadge = document.getElementById('db-count-badge');
     const tokenPrintBtn = document.getElementById('token-print-btn');
     const lifeModal = document.getElementById('life-modal');
     const closeLifeBtn = document.getElementById('close-life-btn');
@@ -323,13 +305,6 @@
     const pairRoomInput = document.getElementById('pair-room-input');
     const pairCancelBtn = document.getElementById('pair-cancel-btn');
     const pairSaveBtn = document.getElementById('pair-save-btn');
-
-    const importModal = document.getElementById('import-modal');
-    const closeDbBtn = document.getElementById('close-db-btn');
-    const loadOnnxDbBtn = document.getElementById('load-onnx-db-btn');
-    const importProgressWrap = document.getElementById('import-progress-wrap');
-    const importProgressBar = document.getElementById('import-progress-bar');
-    const importStats = document.getElementById('import-stats');
 
     const diffCanvas = document.getElementById('diff-canvas');
     const diffCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
@@ -360,8 +335,6 @@
     let audioCtx = null;
 
     let autoScanEnabled = true;
-    let tiltMode = false; // false = Flat (overhead), true = 45° Stand (trapezoid de-skew)
-    let titleOcrMode = true; // Title OCR (90° CW) is now the default and only scan mode
     let ocrWorker = null;
     let isMatching = false;
     let prevFrameData = null;
@@ -380,14 +353,6 @@
     const SETTLE_DURATION_MS = 380;
     const SCAN_COOLDOWN_MS = 1800;
     const DISPLAY_HOLD_MS = 6000;
-
-    // ONNX Runtime / Embedding DB
-    let ortSession = null;
-    let embedMatrix = null; // Float32Array (N * EMBED_DIM)
-    let embedMeta = [];     // Array of { name, imageUrl }
-    const EMBED_DIM = 576;
-    const EMBED_SIM_THRESHOLD = 0.70;
-    const EMBED_SIM_MARGIN = 0.015;
 
     // Firebase Sync
     let db = null;
@@ -532,7 +497,7 @@
       clearCardBtn.classList.add('hidden');
       cardFrame.classList.remove('border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
       cardFrame.classList.add('border-zinc-800');
-      statusPill.textContent = 'Align sideways title in yellow box';
+      statusPill.textContent = 'Align sideways title in yellow bar';
     }
 
     function renderHistory() {
@@ -862,7 +827,7 @@
       }
       return { name: null, candidate: best ? best.name : null, score: bestScore };
     }
-
+    // ----- Title OCR (90° CW) -----
     async function matchCardWithTitleOcr() {
       if (!window.Tesseract) return null;
       const vw = videoEl.videoWidth;
@@ -966,51 +931,24 @@
           if (!mainCardImg.classList.contains('hidden')) {
             clearDisplayedCard();
           }
-          if (ortSession || titleOcrMode) statusPill.textContent = 'Hold steady…';
+          statusPill.textContent = 'Hold steady…';
           return;
         }
 
         if (
-          (titleOcrMode || ortSession) &&
           now - lastMotionTime >= SETTLE_DURATION_MS &&
           now - lastScanTimestamp >= SCAN_COOLDOWN_MS
         ) {
           isMatching = true;
-          statusPill.textContent = titleOcrMode ? 'Reading title…' : 'Scanning…';
+          statusPill.textContent = 'Reading title…';
           try {
-            const match = titleOcrMode ? await matchCardWithTitleOcr() : await matchCardWithOnnx();
+            const match = await matchCardWithTitleOcr();
             if (match && match.name) {
-              if (titleOcrMode) {
-                lastScanTimestamp = Date.now();
-                statusPill.textContent = `OCR: ${match.name}`;
-                await broadcastCard(match);
-              } else {
-                if (match.name === lastCandidateName) {
-                  lastCandidateCount += 1;
-                } else {
-                  lastCandidateName = match.name;
-                  lastCandidateCount = 1;
-                }
-
-                if (lastCandidateCount >= 2) {
-                  lastScanTimestamp = Date.now();
-                  lastCandidateName = null;
-                  lastCandidateCount = 0;
-                  statusPill.textContent = `${match.name} (${Math.round(match.score * 100)}%)`;
-                  await broadcastCard(match);
-                } else {
-                  statusPill.textContent = `Confirming ${match.name}…`;
-                }
-              }
+              lastScanTimestamp = Date.now();
+              statusPill.textContent = `OCR: ${match.name}`;
+              await broadcastCard(match);
             } else if (match) {
-              lastCandidateName = null;
-              lastCandidateCount = 0;
-              if (titleOcrMode) {
-                statusPill.textContent = match.ocrText ? `Read "${match.ocrText}" — no match` : 'Align title in yellow box';
-              } else {
-                const pct = Math.round(match.score * 100);
-                statusPill.textContent = match.candidate ? `Uncertain ${pct}%: ${match.candidate}` : 'No match — hold closer';
-              }
+              statusPill.textContent = match.ocrText ? `Read "${match.ocrText}" — no match` : 'Align title in yellow bar';
             }
           } catch (err) {
             console.error('Scan error:', err);
@@ -1120,26 +1058,6 @@
     }
 
     // ----- UI Event Listeners -----
-    if (scanModeBtn) {
-      scanModeBtn.addEventListener('click', () => {
-        unlockAudio();
-        titleOcrMode = true;
-        titleOcrBox.classList.remove('hidden');
-        statusPill.textContent = 'Align sideways title in yellow box';
-      });
-    }
-
-    tiltModeBtn.addEventListener('click', () => {
-      unlockAudio();
-      tiltMode = !tiltMode;
-      tiltModeBtn.textContent = tiltMode ? '45° Stand' : 'Flat';
-      tiltModeBtn.className = tiltMode
-        ? 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-600/20 text-amber-300 border border-amber-500/40 transition'
-        : 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition';
-      guideBox.style.transform = tiltMode ? 'perspective(550px) rotateX(28deg)' : '';
-      showToast(tiltMode ? '45° Stand mode: trapezoid de-skew ON' : 'Flat mode: overhead crop ON');
-    });
-
     autoScanBtn.addEventListener('click', () => {
       unlockAudio();
       autoScanEnabled = !autoScanEnabled;
@@ -1210,11 +1128,6 @@
       subscribeToRoom();
       showToast(`Joined Room ${roomCode} as ${PLAYER_META[mySeat].label}`);
     });
-
-    // DB Import Modal
-    openDbBtn.addEventListener('click', () => importModal.classList.remove('hidden'));
-    closeDbBtn.addEventListener('click', () => importModal.classList.add('hidden'));
-    loadOnnxDbBtn.addEventListener('click', loadOnnxDatabase);
 
     // Dismiss displayed card early to return to camera guide
     clearCardBtn.addEventListener('click', (e) => {
