@@ -86,6 +86,11 @@
         ✕ Scan Next
       </button>
 
+      <!-- Oracle Rulings Button (bottom-left of main card display) -->
+      <button id="rulings-btn" type="button" class="hidden absolute bottom-3 left-3 z-30 px-3 py-1.5 rounded-full bg-amber-600/90 hover:bg-amber-500 active:scale-95 border border-amber-400/70 text-xs font-bold text-white shadow-xl backdrop-blur transition">
+        ⚖️ Rulings
+      </button>
+
       <!-- Camera / Guide Zoom Slider -->
       <div id="zoom-ctrl" class="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 backdrop-blur">
         <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Zoom</span>
@@ -265,6 +270,24 @@
     </div>
   </div>
 
+  <!-- Oracle Rulings Modal -->
+  <div id="rulings-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[80vh] flex flex-col rounded-2xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-900/95">
+        <div class="min-w-0 pr-3">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Oracle Rulings</p>
+          <h2 id="rulings-title" class="text-base font-bold text-white truncate">Card Name</h2>
+        </div>
+        <button id="close-rulings-btn" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
+          Close
+        </button>
+      </div>
+      <div id="rulings-body" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm text-zinc-200">
+        <p class="text-zinc-400 text-xs">Loading rulings…</p>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden processing canvases -->
   <canvas id="diff-canvas" class="hidden"></canvas>
   <canvas id="crop-canvas" class="hidden"></canvas>
@@ -291,6 +314,11 @@
     const mainCardImg = document.getElementById('main-card-img');
     const castBadge = document.getElementById('cast-badge');
     const clearCardBtn = document.getElementById('clear-card-btn');
+    const rulingsBtn = document.getElementById('rulings-btn');
+    const rulingsModal = document.getElementById('rulings-modal');
+    const rulingsTitle = document.getElementById('rulings-title');
+    const rulingsBody = document.getElementById('rulings-body');
+    const closeRulingsBtn = document.getElementById('close-rulings-btn');
     const zoomSlider = document.getElementById('zoom-slider');
     const zoomVal = document.getElementById('zoom-val');
     const toastEl = document.getElementById('toast');
@@ -354,6 +382,8 @@
     const SCAN_COOLDOWN_MS = 900;
     const DISPLAY_HOLD_MS = 6000;
     const ocrCache = new Map();
+    const rulingsCache = new Map();
+    let currentDisplayedCardName = null;
 
     // Firebase Sync
     let db = null;
@@ -471,6 +501,7 @@
     function displayCard(entry, lockHold = false) {
       if (!entry || !entry.imageUrl) return;
       const meta = PLAYER_META[entry.seat] || PLAYER_META.A;
+      currentDisplayedCardName = entry.name || null;
       mainCardImg.src = entry.imageUrl;
       mainCardImg.alt = entry.name || 'Scanned Magic Card';
       mainCardImg.classList.remove('hidden', 'card-pop');
@@ -481,6 +512,11 @@
       castBadge.className = `absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur ${meta.badge}`;
       castBadge.classList.remove('hidden');
       clearCardBtn.classList.remove('hidden');
+      if (currentDisplayedCardName) {
+        rulingsBtn.classList.remove('hidden');
+      } else {
+        rulingsBtn.classList.add('hidden');
+      }
 
       cardFrame.classList.remove('border-zinc-800', 'border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
       cardFrame.classList.add(meta.border);
@@ -492,13 +528,79 @@
 
     function clearDisplayedCard() {
       displayLockUntil = 0;
+      currentDisplayedCardName = null;
       mainCardImg.classList.add('hidden');
       mainCardImg.src = '';
       castBadge.classList.add('hidden');
       clearCardBtn.classList.add('hidden');
+      rulingsBtn.classList.add('hidden');
       cardFrame.classList.remove('border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
       cardFrame.classList.add('border-zinc-800');
       statusPill.textContent = 'Align sideways title in yellow bar';
+    }
+
+    // Fetch and display official Scryfall Oracle Rulings for a card
+    async function openRulingsForCard(cardName) {
+      if (!cardName) return;
+      rulingsTitle.textContent = cardName;
+      rulingsBody.innerHTML = '<p class="text-zinc-400 text-xs">Loading official Oracle rulings…</p>';
+      rulingsModal.classList.remove('hidden');
+
+      const cacheKey = cardName.toLowerCase();
+      if (rulingsCache.has(cacheKey)) {
+        renderRulingsList(rulingsCache.get(cacheKey));
+        return;
+      }
+
+      try {
+        // 1. Fetch card object from Scryfall to get its rulings_uri
+        let cardResp = await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cardName)}`);
+        if (!cardResp.ok) {
+          cardResp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(cardName)}`);
+        }
+        if (!cardResp.ok) {
+          throw new Error('Could not find card on Scryfall.');
+        }
+        const cardData = await cardResp.json();
+        if (!cardData.rulings_uri) {
+          rulingsCache.set(cacheKey, []);
+          renderRulingsList([]);
+          return;
+        }
+
+        // 2. Fetch the actual rulings list
+        const rResp = await fetch(cardData.rulings_uri);
+        if (!rResp.ok) {
+          throw new Error('Failed to fetch rulings from Scryfall.');
+        }
+        const rData = await rResp.json();
+        const list = Array.isArray(rData.data) ? rData.data : [];
+        rulingsCache.set(cacheKey, list);
+        renderRulingsList(list);
+      } catch (err) {
+        rulingsBody.innerHTML = `<p class="text-rose-400 text-xs">Error: ${err.message}</p>`;
+      }
+    }
+
+    function renderRulingsList(rulings) {
+      if (!rulings || !rulings.length) {
+        rulingsBody.innerHTML = '<div class="rounded-xl bg-zinc-950/80 border border-zinc-800 p-4 text-center text-xs text-zinc-400">No official Oracle rulings for this card.</div>';
+        return;
+      }
+      rulingsBody.innerHTML = '';
+      rulings.forEach((r) => {
+        const card = document.createElement('div');
+        card.className = 'rounded-xl bg-zinc-950/80 border border-zinc-800 p-3 space-y-1.5';
+        const dateEl = document.createElement('div');
+        dateEl.className = 'text-[10px] font-mono font-bold text-amber-400';
+        dateEl.textContent = r.published_at || '';
+        const textEl = document.createElement('p');
+        textEl.className = 'text-xs leading-relaxed text-zinc-200';
+        textEl.textContent = r.comment || '';
+        card.appendChild(dateEl);
+        card.appendChild(textEl);
+        rulingsBody.appendChild(card);
+      });
     }
 
     function renderHistory() {
@@ -511,13 +613,29 @@
         const meta = PLAYER_META[item.seat] || PLAYER_META.A;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.title = item.name || 'Card';
+        btn.title = `${item.name || 'Card'} — Tap to view • Long-press for Oracle Rulings`;
         btn.className = `relative shrink-0 h-14 aspect-[63/88] rounded-lg overflow-hidden border-2 ${meta.border} active:scale-95 transition`;
         btn.innerHTML = `<img src="${item.imageUrl}" alt="${item.name || 'Card'}" class="w-full h-full object-cover" />`;
-        btn.addEventListener('click', () => {
+
+        let histHoldTimer = null;
+        let histDidHold = false;
+        btn.addEventListener('pointerdown', () => {
           unlockAudio();
-          displayCard(item, true);
+          histDidHold = false;
+          histHoldTimer = setTimeout(() => {
+            histDidHold = true;
+            if (item.name) openRulingsForCard(item.name);
+          }, 450);
         });
+        btn.addEventListener('pointerup', () => {
+          clearTimeout(histHoldTimer);
+          if (!histDidHold) {
+            displayCard(item, true);
+          }
+        });
+        btn.addEventListener('pointercancel', () => clearTimeout(histHoldTimer));
+        btn.addEventListener('pointerleave', () => clearTimeout(histHoldTimer));
+
         historyStrip.appendChild(btn);
       });
     }
@@ -1153,6 +1271,17 @@
       e.stopPropagation();
       unlockAudio();
       clearDisplayedCard();
+    });
+
+    // Open Oracle Rulings for the currently displayed card
+    rulingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      if (currentDisplayedCardName) openRulingsForCard(currentDisplayedCardName);
+    });
+    closeRulingsBtn.addEventListener('click', () => rulingsModal.classList.add('hidden'));
+    rulingsModal.addEventListener('click', (e) => {
+      if (e.target === rulingsModal) rulingsModal.classList.add('hidden');
     });
 
     // ----- Netum NT-861 Bluetooth Thermal Printer + Voice Token Print -----
