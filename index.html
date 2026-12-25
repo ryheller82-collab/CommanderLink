@@ -350,9 +350,10 @@
     const DIFF_WIDTH = 64;
     const DIFF_HEIGHT = 48;
     const MOTION_THRESHOLD = 16;
-    const SETTLE_DURATION_MS = 380;
-    const SCAN_COOLDOWN_MS = 1800;
+    const SETTLE_DURATION_MS = 180;
+    const SCAN_COOLDOWN_MS = 900;
     const DISPLAY_HOLD_MS = 6000;
+    const ocrCache = new Map();
 
     // Firebase Sync
     let db = null;
@@ -828,21 +829,25 @@
       return { name: null, candidate: best ? best.name : null, score: bestScore };
     }
     // ----- Title OCR (90° CW) -----
+    async function initOcrWorker() {
+      if (ocrWorker || !window.Tesseract) return ocrWorker;
+      statusPill.textContent = 'Loading OCR…';
+      ocrWorker = await Tesseract.createWorker('eng');
+      await ocrWorker.setParameters({
+        tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,'- /",
+        tessedit_pageseg_mode: '7', // Single text line
+      });
+      statusPill.textContent = 'Align sideways title in yellow bar';
+      return ocrWorker;
+    }
+
     async function matchCardWithTitleOcr() {
       if (!window.Tesseract) return null;
       const vw = videoEl.videoWidth;
       const vh = videoEl.videoHeight;
       if (!vw || !vh) return null;
 
-      // Lazy-init Tesseract worker once
-      if (!ocrWorker) {
-        statusPill.textContent = 'Loading OCR…';
-        ocrWorker = await Tesseract.createWorker('eng');
-        await ocrWorker.setParameters({
-          tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,'- /",
-          tessedit_pageseg_mode: '7', // Single text line
-        });
-      }
+      await initOcrWorker();
 
       const vRect = videoEl.getBoundingClientRect();
       const tRect = titleOcrBox.getBoundingClientRect();
@@ -866,19 +871,30 @@
       const sh = Math.min(vh - sy, th / dispScale);
 
       // Rotate 90° counter-clockwise so the 90° CW card title is horizontal & readable for OCR
-      const outW = Math.round(sh);
-      const outH = Math.round(sw);
+      // Downscale to max 420px wide so Tesseract finishes 2-3x faster
+      const rawW = Math.round(sh);
+      const rawH = Math.round(sw);
+      const maxOcrW = 420;
+      const scale = rawW > maxOcrW ? maxOcrW / rawW : 1;
+      const outW = Math.max(1, Math.round(rawW * scale));
+      const outH = Math.max(1, Math.round(rawH * scale));
       cropCanvas.width = outW;
       cropCanvas.height = outH;
       cropCtx.save();
       cropCtx.translate(0, outH);
       cropCtx.rotate(-Math.PI / 2);
-      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, rawW * scale, rawH * scale);
       cropCtx.restore();
 
       const { data } = await ocrWorker.recognize(cropCanvas);
       const rawText = (data.text || '').replace(/\s+/g, ' ').trim();
       if (rawText.length < 3) return { name: null, ocrText: rawText };
+
+      // Check local cache first to skip Scryfall network round-trip
+      const cacheKey = rawText.toLowerCase();
+      if (ocrCache.has(cacheKey)) {
+        return { ...ocrCache.get(cacheKey), ocrText: rawText };
+      }
 
       // Fuzzy match against Scryfall
       const resp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(rawText)}`);
@@ -888,7 +904,9 @@
         (card.image_uris && card.image_uris.normal) ||
         (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
       if (!imageUrl) return { name: null, ocrText: rawText };
-      return { name: card.name, imageUrl, score: 1, ocrText: rawText };
+      const result = { name: card.name, imageUrl, score: 1 };
+      ocrCache.set(cacheKey, result);
+      return { ...result, ocrText: rawText };
     }
 
     // ----- Auto-Scan Motion Loop -----
@@ -1440,6 +1458,7 @@
       updateLifeUI();
       renderHistory();
       startCamera();
+      initOcrWorker().catch(() => {});
       startAutoScanLoop();
       initFirebase();
     });
