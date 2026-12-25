@@ -44,9 +44,6 @@
     </div>
 
     <div class="flex items-center gap-1.5">
-      <button id="scan-mode-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition" title="Switch between Visual ONNX and 90° CW Title OCR">
-        Visual
-      </button>
       <button id="tilt-mode-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition" title="Toggle Flat vs 45° Stand Perspective">
         Flat
       </button>
@@ -63,17 +60,17 @@
   <main class="relative flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 overflow-hidden">
     <div id="card-frame" class="relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300">
       <!-- Live Camera Feed -->
-      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
+      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-contain"></video>
 
-      <!-- Dynamic Card-Lock Overlay (replaces static visible guide box) -->
+      <!-- Dynamic Card-Lock Overlay (Title OCR 90° CW Strip) -->
       <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
         <div id="guide-box" class="relative aspect-[63/88] h-[65%] max-w-[78%] max-h-[68%] rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors duration-200">
           <!-- 90° CW Rotated Title Reader Strip (right side, vertical) -->
-          <div id="title-ocr-box" class="hidden absolute top-[6%] bottom-[6%] right-[4%] w-[16%] rounded-md border-2 border-amber-400 bg-amber-400/10"></div>
+          <div id="title-ocr-box" class="absolute top-[6%] bottom-[6%] right-[4%] w-[16%] rounded-md border-2 border-amber-400 bg-amber-400/10"></div>
         </div>
         <canvas id="detect-overlay" class="pointer-events-none absolute inset-0 w-full h-full"></canvas>
         <div id="status-pill" class="relative z-10 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
-          Ready — center card in box
+          Align sideways title in yellow box
         </div>
       </div>
 
@@ -364,7 +361,7 @@
 
     let autoScanEnabled = true;
     let tiltMode = false; // false = Flat (overhead), true = 45° Stand (trapezoid de-skew)
-    let titleOcrMode = false; // false = Visual ONNX, true = 90° CW Title OCR (Tesseract.js)
+    let titleOcrMode = true; // Title OCR (90° CW) is now the default and only scan mode
     let ocrWorker = null;
     let isMatching = false;
     let prevFrameData = null;
@@ -535,7 +532,7 @@
       clearCardBtn.classList.add('hidden');
       cardFrame.classList.remove('border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
       cardFrame.classList.add('border-zinc-800');
-      statusPill.textContent = ortSession ? 'Ready — center card in box' : 'Load DB to auto-scan';
+      statusPill.textContent = 'Align sideways title in yellow box';
     }
 
     function renderHistory() {
@@ -886,7 +883,7 @@
       const tRect = titleOcrBox.getBoundingClientRect();
       if (!tRect.width || !tRect.height) return null;
 
-      const dispScale = Math.max(vRect.width / vw, vRect.height / vh);
+      const dispScale = Math.min(vRect.width / vw, vRect.height / vh);
       const dispW = vw * dispScale;
       const dispH = vh * dispScale;
       const offX = (vRect.width - dispW) / 2;
@@ -1123,17 +1120,14 @@
     }
 
     // ----- UI Event Listeners -----
-    scanModeBtn.addEventListener('click', () => {
-      unlockAudio();
-      titleOcrMode = !titleOcrMode;
-      scanModeBtn.textContent = titleOcrMode ? 'Title 90°' : 'Visual';
-      scanModeBtn.className = titleOcrMode
-        ? 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-600/20 text-amber-300 border border-amber-500/40 transition'
-        : 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition';
-      titleOcrBox.classList.toggle('hidden', !titleOcrMode);
-      statusPill.textContent = titleOcrMode ? 'Align sideways title in yellow box' : (ortSession ? 'Ready — center card in box' : 'Load DB to auto-scan');
-      showToast(titleOcrMode ? 'Title OCR mode (90° CW strip) ON' : 'Visual ONNX mode ON');
-    });
+    if (scanModeBtn) {
+      scanModeBtn.addEventListener('click', () => {
+        unlockAudio();
+        titleOcrMode = true;
+        titleOcrBox.classList.remove('hidden');
+        statusPill.textContent = 'Align sideways title in yellow box';
+      });
+    }
 
     tiltModeBtn.addEventListener('click', () => {
       unlockAudio();
