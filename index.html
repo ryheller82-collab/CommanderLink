@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MTG Commander 4-Player Card Scanner</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
+  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
@@ -42,6 +43,9 @@
     </div>
 
     <div class="flex items-center gap-1.5">
+      <button id="tilt-mode-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition" title="Toggle Flat vs 45° Stand Perspective">
+        Flat
+      </button>
       <button id="auto-scan-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/40 transition">
         Auto: ON
       </button>
@@ -55,14 +59,18 @@
   <main class="relative flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 overflow-hidden">
     <div id="card-frame" class="relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300">
       <!-- Live Camera Feed -->
-      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-contain"></video>
+      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
 
-      <!-- Dynamic Card-Lock Overlay (Title OCR 90° CW Strip) -->
-      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
-        <!-- Enlarged Centered 90° CW Rotated Title Reader Bar -->
-        <div id="title-ocr-box" class="relative w-[14%] min-w-[76px] max-w-[140px] h-[92%] rounded-xl border-4 border-amber-400 bg-amber-400/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"></div>
-        <div id="status-pill" class="relative z-10 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
-          Align sideways title in yellow bar
+      <!-- Compact Scan Target Guide Box -->
+      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4">
+        <div id="guide-box" class="relative aspect-[63/88] h-[65%] max-w-[78%] max-h-[68%] rounded-xl border-2 border-emerald-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors duration-200">
+          <div class="absolute -top-0.5 -left-0.5 w-5 h-5 border-t-4 border-l-4 border-emerald-400 rounded-tl-lg"></div>
+          <div class="absolute -top-0.5 -right-0.5 w-5 h-5 border-t-4 border-r-4 border-emerald-400 rounded-tr-lg"></div>
+          <div class="absolute -bottom-0.5 -left-0.5 w-5 h-5 border-b-4 border-l-4 border-emerald-400 rounded-bl-lg"></div>
+          <div class="absolute -bottom-0.5 -right-0.5 w-5 h-5 border-b-4 border-r-4 border-emerald-400 rounded-br-lg"></div>
+        </div>
+        <div id="status-pill" class="mt-3 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
+          Ready — center card in box
         </div>
       </div>
 
@@ -70,7 +78,7 @@
       <div id="empty-state" class="hidden relative z-10 flex flex-col items-center justify-center text-center p-6">
         <div class="text-4xl mb-2">📷</div>
         <p class="text-sm font-semibold text-zinc-200">Camera unavailable</p>
-        <p class="text-xs text-zinc-400 mt-1">Use Quick Search below or allow camera permissions.</p>
+        <p class="text-xs text-zinc-400 mt-1">Allow camera permissions to scan cards.</p>
       </div>
 
       <!-- Displayed Scanned / Broadcast Card -->
@@ -81,14 +89,14 @@
         P1
       </div>
 
-      <!-- Dismiss / Next Scan Button (bottom-right of main card display) -->
-      <button id="clear-card-btn" type="button" class="hidden absolute bottom-3 right-3 z-30 px-3 py-1.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 active:scale-95 border border-zinc-600/80 text-xs font-bold text-white shadow-xl backdrop-blur transition">
-        ✕ Scan Next
-      </button>
-
       <!-- Oracle Rulings Button (bottom-left of main card display) -->
       <button id="rulings-btn" type="button" class="hidden absolute bottom-3 left-3 z-30 px-3 py-1.5 rounded-full bg-amber-600/90 hover:bg-amber-500 active:scale-95 border border-amber-400/70 text-xs font-bold text-white shadow-xl backdrop-blur transition">
         ⚖️ Rulings
+      </button>
+
+      <!-- Dismiss / Next Scan Button (bottom-right of main card display) -->
+      <button id="clear-card-btn" type="button" class="hidden absolute bottom-3 right-3 z-30 px-3 py-1.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 active:scale-95 border border-zinc-600/80 text-xs font-bold text-white shadow-xl backdrop-blur transition">
+        ✕ Scan Next
       </button>
 
       <!-- Camera / Guide Zoom Slider -->
@@ -104,16 +112,56 @@
   <!-- Toast Banner -->
   <div id="toast" class="pointer-events-none fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-zinc-900/95 border border-zinc-700 text-xs font-semibold text-white shadow-2xl opacity-0 transition-opacity duration-200"></div>
 
+  <!-- Room Selection Splash Page (shown on startup until a room is chosen) -->
+  <div id="splash-screen" class="fixed inset-0 z-[60] bg-zinc-950 flex flex-col items-center justify-center p-5">
+    <div class="w-full max-w-sm rounded-3xl bg-zinc-900 border border-zinc-800 p-6 shadow-2xl flex flex-col gap-5">
+      <div class="text-center">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-blue-600/20 border border-blue-500/40 text-2xl mb-2.5">
+          ⚔️
+        </div>
+        <h1 class="text-xl font-extrabold tracking-tight text-white">Commander Sync</h1>
+        <p class="text-xs text-zinc-400 mt-1">Create or join a private room to keep your pod's game isolated.</p>
+      </div>
+
+      <!-- Room Code Input + Random Generator -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <label for="splash-room-input" class="text-xs font-semibold text-zinc-300">Room Code</label>
+          <button id="splash-random-btn" type="button" class="text-[11px] font-bold text-blue-400 hover:text-blue-300 transition">
+            🎲 Generate Random
+          </button>
+        </div>
+        <input id="splash-room-input" type="text" maxlength="6" placeholder="ENTER CODE"
+          class="w-full px-3 py-3 rounded-xl bg-zinc-950 border border-zinc-700 text-center font-mono text-2xl font-bold tracking-[0.25em] text-white uppercase focus:outline-none focus:border-blue-500 transition" />
+      </div>
+
+      <!-- Player Seat Picker -->
+      <div class="space-y-1.5">
+        <label class="block text-xs font-semibold text-zinc-300">Your Seat</label>
+        <div class="grid grid-cols-4 gap-2">
+          <button type="button" data-splash-seat="A" class="splash-seat-btn py-2.5 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300 transition">P1 Blue</button>
+          <button type="button" data-splash-seat="B" class="splash-seat-btn py-2.5 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300 transition">P2 Red</button>
+          <button type="button" data-splash-seat="C" class="splash-seat-btn py-2.5 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300 transition">P3 Grn</button>
+          <button type="button" data-splash-seat="D" class="splash-seat-btn py-2.5 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300 transition">P4 Amb</button>
+        </div>
+      </div>
+
+      <button id="splash-join-btn" type="button" class="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-sm font-extrabold text-white shadow-lg shadow-blue-600/20 transition">
+        Enter Room
+      </button>
+    </div>
+  </div>
+
   <!-- Synced History & Life Strip + Footer Controls -->
   <footer class="shrink-0 flex flex-col gap-3 px-3 pt-2 pb-2.5 bg-zinc-900/95 border-t border-zinc-800 backdrop-blur z-20">
-    <!-- History + Compact 4-Player Life Strip -->
+    <!-- History Strip -->
     <div class="flex items-center gap-2 min-w-0 -mt-1">
       <div id="history-strip" class="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar min-h-[3.75rem] py-0.5">
-        <div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>
+        <div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here… (long-press for rulings)</div>
       </div>
     </div>
 
-    <!-- Quick Search + Token Print + DB Button -->
+    <!-- Compact 4-Player Life Strip + Token Print + DB Button -->
     <div class="flex items-center gap-2">
       <div id="life-bar" class="flex-1 grid grid-cols-4 gap-1.5 min-w-0" title="Tap left to -1 • Tap right to +1 • Long-press for full Life & Commander Damage screen">
         <!-- Player A -->
@@ -155,6 +203,9 @@
       </div>
       <button id="token-print-btn" type="button" class="shrink-0 h-12 px-3 rounded-xl bg-purple-700/80 hover:bg-purple-600 border border-purple-500/60 text-xs font-bold text-white transition" title="Tap to pair Netum NT-861 • Long-press to speak token name">
         🖨️ Token
+      </button>
+      <button id="open-db-btn" type="button" class="shrink-0 h-12 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
+        DB (<span id="db-count-badge">0</span>)
       </button>
     </div>
   </footer>
@@ -224,13 +275,31 @@
     </div>
   </div>
 
+  <!-- Oracle Rulings Modal -->
+  <div id="rulings-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[80dvh] rounded-2xl bg-zinc-900 border border-zinc-700 shadow-2xl flex flex-col overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between px-4 py-3 border-b border-zinc-800">
+        <div class="min-w-0 pr-2">
+          <h2 id="rulings-card-name" class="text-base font-bold text-white truncate">Oracle Rulings</h2>
+          <p class="text-[11px] text-zinc-400">Official Scryfall / Wizards rulings</p>
+        </div>
+        <button id="close-rulings-btn" type="button" class="shrink-0 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-200 transition">
+          Close
+        </button>
+      </div>
+      <div id="rulings-body" class="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed text-zinc-200">
+        Loading rulings…
+      </div>
+    </div>
+  </div>
+
   <!-- Room / Side Pairing Modal -->
   <div id="pair-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
     <div class="w-full max-w-sm rounded-2xl bg-zinc-900 border border-zinc-700 p-5 shadow-2xl">
       <h2 class="text-lg font-bold text-white mb-1">Pair Tablet</h2>
-      <p class="text-xs text-zinc-400 mb-4">Enter the same 4-digit Room Code on all 4 tablets to sync cards and life totals live.</p>
+      <p class="text-xs text-zinc-400 mb-4">Enter the same Room Code on all 4 tablets to sync cards and life totals live.</p>
       <label class="block text-xs font-semibold text-zinc-300 mb-1">Room Code</label>
-      <input id="pair-room-input" type="text" maxlength="6" placeholder="e.g. 4242"
+      <input id="pair-room-input" type="text" maxlength="6" placeholder="e.g. K7M2"
         class="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-center font-mono text-lg tracking-widest text-white uppercase focus:outline-none focus:border-blue-500 mb-4" />
       <label class="block text-xs font-semibold text-zinc-300 mb-1.5">Player Seat</label>
       <div class="grid grid-cols-4 gap-2 mb-5">
@@ -270,24 +339,6 @@
     </div>
   </div>
 
-  <!-- Oracle Rulings Modal -->
-  <div id="rulings-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
-    <div class="w-full max-w-lg max-h-[80vh] flex flex-col rounded-2xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden">
-      <div class="shrink-0 flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-900/95">
-        <div class="min-w-0 pr-3">
-          <p class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Oracle Rulings</p>
-          <h2 id="rulings-title" class="text-base font-bold text-white truncate">Card Name</h2>
-        </div>
-        <button id="close-rulings-btn" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
-          Close
-        </button>
-      </div>
-      <div id="rulings-body" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm text-zinc-200">
-        <p class="text-zinc-400 text-xs">Loading rulings…</p>
-      </div>
-    </div>
-  </div>
-
   <!-- Hidden processing canvases -->
   <canvas id="diff-canvas" class="hidden"></canvas>
   <canvas id="crop-canvas" class="hidden"></canvas>
@@ -302,37 +353,53 @@
     const headerRoom = document.getElementById('header-room');
     const headerSide = document.getElementById('header-side');
     const roomBtn = document.getElementById('room-btn');
+    const tiltModeBtn = document.getElementById('tilt-mode-btn');
     const autoScanBtn = document.getElementById('auto-scan-btn');
     const muteToggleBtn = document.getElementById('mute-toggle-btn');
     const muteIcon = document.getElementById('mute-icon');
 
     const cardFrame = document.getElementById('card-frame');
     const videoEl = document.getElementById('camera-video');
-    const titleOcrBox = document.getElementById('title-ocr-box');
+    const guideBox = document.getElementById('guide-box');
     const statusPill = document.getElementById('status-pill');
     const emptyState = document.getElementById('empty-state');
     const mainCardImg = document.getElementById('main-card-img');
     const castBadge = document.getElementById('cast-badge');
-    const clearCardBtn = document.getElementById('clear-card-btn');
     const rulingsBtn = document.getElementById('rulings-btn');
-    const rulingsModal = document.getElementById('rulings-modal');
-    const rulingsTitle = document.getElementById('rulings-title');
-    const rulingsBody = document.getElementById('rulings-body');
-    const closeRulingsBtn = document.getElementById('close-rulings-btn');
+    const clearCardBtn = document.getElementById('clear-card-btn');
     const zoomSlider = document.getElementById('zoom-slider');
     const zoomVal = document.getElementById('zoom-val');
     const toastEl = document.getElementById('toast');
 
     const historyStrip = document.getElementById('history-strip');
+    const openDbBtn = document.getElementById('open-db-btn');
+    const dbCountBadge = document.getElementById('db-count-badge');
     const tokenPrintBtn = document.getElementById('token-print-btn');
     const lifeModal = document.getElementById('life-modal');
     const closeLifeBtn = document.getElementById('close-life-btn');
     const resetLifeBtn = document.getElementById('reset-life-btn');
 
+    const rulingsModal = document.getElementById('rulings-modal');
+    const rulingsCardName = document.getElementById('rulings-card-name');
+    const rulingsBody = document.getElementById('rulings-body');
+    const closeRulingsBtn = document.getElementById('close-rulings-btn');
+
     const pairModal = document.getElementById('pair-modal');
     const pairRoomInput = document.getElementById('pair-room-input');
     const pairCancelBtn = document.getElementById('pair-cancel-btn');
     const pairSaveBtn = document.getElementById('pair-save-btn');
+
+    const splashScreen = document.getElementById('splash-screen');
+    const splashRoomInput = document.getElementById('splash-room-input');
+    const splashRandomBtn = document.getElementById('splash-random-btn');
+    const splashJoinBtn = document.getElementById('splash-join-btn');
+
+    const importModal = document.getElementById('import-modal');
+    const closeDbBtn = document.getElementById('close-db-btn');
+    const loadOnnxDbBtn = document.getElementById('load-onnx-db-btn');
+    const importProgressWrap = document.getElementById('import-progress-wrap');
+    const importProgressBar = document.getElementById('import-progress-bar');
+    const importStats = document.getElementById('import-stats');
 
     const diffCanvas = document.getElementById('diff-canvas');
     const diffCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
@@ -347,9 +414,14 @@
       D: { label: 'P4', border: 'border-amber-500', badge: 'bg-amber-600/90 text-white', header: 'bg-amber-600/20 text-amber-400 border-amber-500/40' },
     };
 
-    let roomCode = '4242';
+    let roomCode = '';
+    let hasJoinedRoom = false;
     let mySeat = 'A';
     let selectedSeatTemp = 'A';
+    let splashSeatTemp = 'A';
+    let currentDisplayedCardName = '';
+    const rulingsCache = new Map();
+
     let lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
     const defaultCmdDamage = () => ({
       A: { B: 0, C: 0, D: 0 },
@@ -363,12 +435,12 @@
     let audioCtx = null;
 
     let autoScanEnabled = true;
-    let ocrWorker = null;
+    let tiltMode = false; // false = Flat (overhead), true = 45° Stand (trapezoid de-skew)
     let isMatching = false;
     let prevFrameData = null;
     let lastMotionTime = 0;
     let lastScanTimestamp = 0;
-    let displayLockUntil = 0; // Hold displayed card for 6 seconds before returning to guide
+    let displayLockUntil = 0;
     let cameraTrack = null;
     let hasHardwareZoom = false;
     let currentZoom = 1;
@@ -378,12 +450,17 @@
     const DIFF_WIDTH = 64;
     const DIFF_HEIGHT = 48;
     const MOTION_THRESHOLD = 16;
-    const SETTLE_DURATION_MS = 180;
-    const SCAN_COOLDOWN_MS = 900;
+    const SETTLE_DURATION_MS = 380;
+    const SCAN_COOLDOWN_MS = 1800;
     const DISPLAY_HOLD_MS = 6000;
-    const ocrCache = new Map();
-    const rulingsCache = new Map();
-    let currentDisplayedCardName = null;
+
+    // ONNX Runtime / Embedding DB
+    let ortSession = null;
+    let embedMatrix = null; // Float32Array (N * EMBED_DIM)
+    let embedMeta = [];     // Array of { name, imageUrl }
+    const EMBED_DIM = 576;
+    const EMBED_SIM_THRESHOLD = 0.75;
+    const EMBED_SIM_MARGIN = 0.025;
 
     // Firebase Sync
     let db = null;
@@ -431,7 +508,7 @@
     }
 
     function updateHeaderUI() {
-      headerRoom.textContent = roomCode;
+      headerRoom.textContent = roomCode || '----';
       const meta = PLAYER_META[mySeat] || PLAYER_META.A;
       headerSide.textContent = meta.label;
       headerSide.className = `px-2 py-0.5 rounded-lg text-[11px] font-bold uppercase tracking-wider border ${meta.header}`;
@@ -498,10 +575,68 @@
       });
     }
 
+    // ----- Oracle Rulings (Scryfall API with in-memory cache) -----
+    async function openOracleRulings(cardName) {
+      const cleanName = (cardName || '').trim();
+      if (!cleanName) {
+        showToast('No card name available for rulings');
+        return;
+      }
+      rulingsCardName.textContent = cleanName;
+      rulingsBody.innerHTML = '<div class="text-zinc-400 text-center py-6">Loading Oracle rulings…</div>';
+      rulingsModal.classList.remove('hidden');
+
+      try {
+        let rulings = rulingsCache.get(cleanName.toLowerCase());
+        if (!rulings) {
+          const cardResp = await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cleanName)}`);
+          let cardData = null;
+          if (cardResp.ok) {
+            cardData = await cardResp.json();
+          } else {
+            const fuzzyResp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(cleanName)}`);
+            if (!fuzzyResp.ok) throw new Error('Card not found on Scryfall');
+            cardData = await fuzzyResp.json();
+          }
+          if (!cardData.rulings_uri) {
+            rulings = [];
+          } else {
+            const rResp = await fetch(cardData.rulings_uri);
+            if (!rResp.ok) throw new Error('Could not fetch rulings');
+            const rJson = await rResp.json();
+            rulings = Array.isArray(rJson.data) ? rJson.data : [];
+          }
+          rulingsCache.set(cleanName.toLowerCase(), rulings);
+        }
+
+        if (!rulings.length) {
+          rulingsBody.innerHTML = '<div class="text-zinc-400 text-center py-6">No official Oracle rulings for this card.</div>';
+          return;
+        }
+
+        rulingsBody.innerHTML = '';
+        rulings.forEach((r) => {
+          const item = document.createElement('div');
+          item.className = 'rounded-xl bg-zinc-950/80 border border-zinc-800 p-3';
+          const dateEl = document.createElement('div');
+          dateEl.className = 'text-[10px] font-mono text-amber-400/90 mb-1';
+          dateEl.textContent = r.published_at || 'Official Ruling';
+          const textEl = document.createElement('div');
+          textEl.className = 'text-xs text-zinc-200 leading-relaxed';
+          textEl.textContent = r.comment || '';
+          item.appendChild(dateEl);
+          item.appendChild(textEl);
+          rulingsBody.appendChild(item);
+        });
+      } catch (err) {
+        rulingsBody.innerHTML = `<div class="text-rose-400 text-center py-6">Error: ${err.message}</div>`;
+      }
+    }
+
     function displayCard(entry, lockHold = false) {
       if (!entry || !entry.imageUrl) return;
       const meta = PLAYER_META[entry.seat] || PLAYER_META.A;
-      currentDisplayedCardName = entry.name || null;
+      currentDisplayedCardName = entry.name || '';
       mainCardImg.src = entry.imageUrl;
       mainCardImg.alt = entry.name || 'Scanned Magic Card';
       mainCardImg.classList.remove('hidden', 'card-pop');
@@ -511,12 +646,8 @@
       castBadge.textContent = meta.label;
       castBadge.className = `absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur ${meta.badge}`;
       castBadge.classList.remove('hidden');
+      rulingsBtn.classList.toggle('hidden', !currentDisplayedCardName);
       clearCardBtn.classList.remove('hidden');
-      if (currentDisplayedCardName) {
-        rulingsBtn.classList.remove('hidden');
-      } else {
-        rulingsBtn.classList.add('hidden');
-      }
 
       cardFrame.classList.remove('border-zinc-800', 'border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
       cardFrame.classList.add(meta.border);
@@ -528,84 +659,20 @@
 
     function clearDisplayedCard() {
       displayLockUntil = 0;
-      currentDisplayedCardName = null;
+      currentDisplayedCardName = '';
       mainCardImg.classList.add('hidden');
       mainCardImg.src = '';
       castBadge.classList.add('hidden');
-      clearCardBtn.classList.add('hidden');
       rulingsBtn.classList.add('hidden');
+      clearCardBtn.classList.add('hidden');
       cardFrame.classList.remove('border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
       cardFrame.classList.add('border-zinc-800');
-      statusPill.textContent = 'Align sideways title in yellow bar';
-    }
-
-    // Fetch and display official Scryfall Oracle Rulings for a card
-    async function openRulingsForCard(cardName) {
-      if (!cardName) return;
-      rulingsTitle.textContent = cardName;
-      rulingsBody.innerHTML = '<p class="text-zinc-400 text-xs">Loading official Oracle rulings…</p>';
-      rulingsModal.classList.remove('hidden');
-
-      const cacheKey = cardName.toLowerCase();
-      if (rulingsCache.has(cacheKey)) {
-        renderRulingsList(rulingsCache.get(cacheKey));
-        return;
-      }
-
-      try {
-        // 1. Fetch card object from Scryfall to get its rulings_uri
-        let cardResp = await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cardName)}`);
-        if (!cardResp.ok) {
-          cardResp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(cardName)}`);
-        }
-        if (!cardResp.ok) {
-          throw new Error('Could not find card on Scryfall.');
-        }
-        const cardData = await cardResp.json();
-        if (!cardData.rulings_uri) {
-          rulingsCache.set(cacheKey, []);
-          renderRulingsList([]);
-          return;
-        }
-
-        // 2. Fetch the actual rulings list
-        const rResp = await fetch(cardData.rulings_uri);
-        if (!rResp.ok) {
-          throw new Error('Failed to fetch rulings from Scryfall.');
-        }
-        const rData = await rResp.json();
-        const list = Array.isArray(rData.data) ? rData.data : [];
-        rulingsCache.set(cacheKey, list);
-        renderRulingsList(list);
-      } catch (err) {
-        rulingsBody.innerHTML = `<p class="text-rose-400 text-xs">Error: ${err.message}</p>`;
-      }
-    }
-
-    function renderRulingsList(rulings) {
-      if (!rulings || !rulings.length) {
-        rulingsBody.innerHTML = '<div class="rounded-xl bg-zinc-950/80 border border-zinc-800 p-4 text-center text-xs text-zinc-400">No official Oracle rulings for this card.</div>';
-        return;
-      }
-      rulingsBody.innerHTML = '';
-      rulings.forEach((r) => {
-        const card = document.createElement('div');
-        card.className = 'rounded-xl bg-zinc-950/80 border border-zinc-800 p-3 space-y-1.5';
-        const dateEl = document.createElement('div');
-        dateEl.className = 'text-[10px] font-mono font-bold text-amber-400';
-        dateEl.textContent = r.published_at || '';
-        const textEl = document.createElement('p');
-        textEl.className = 'text-xs leading-relaxed text-zinc-200';
-        textEl.textContent = r.comment || '';
-        card.appendChild(dateEl);
-        card.appendChild(textEl);
-        rulingsBody.appendChild(card);
-      });
+      statusPill.textContent = ortSession ? 'Ready — center card in box' : 'Load DB to auto-scan';
     }
 
     function renderHistory() {
       if (!historyItems.length) {
-        historyStrip.innerHTML = '<div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>';
+        historyStrip.innerHTML = '<div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here… (long-press for rulings)</div>';
         return;
       }
       historyStrip.innerHTML = '';
@@ -613,28 +680,32 @@
         const meta = PLAYER_META[item.seat] || PLAYER_META.A;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.title = `${item.name || 'Card'} — Tap to view • Long-press for Oracle Rulings`;
+        btn.title = `${item.name || 'Card'} (Tap to view • Long-press for Oracle rulings)`;
         btn.className = `relative shrink-0 h-14 aspect-[63/88] rounded-lg overflow-hidden border-2 ${meta.border} active:scale-95 transition`;
         btn.innerHTML = `<img src="${item.imageUrl}" alt="${item.name || 'Card'}" class="w-full h-full object-cover" />`;
 
-        let histHoldTimer = null;
-        let histDidHold = false;
+        let holdTimer = null;
+        let didHold = false;
         btn.addEventListener('pointerdown', () => {
           unlockAudio();
-          histDidHold = false;
-          histHoldTimer = setTimeout(() => {
-            histDidHold = true;
-            if (item.name) openRulingsForCard(item.name);
+          didHold = false;
+          holdTimer = setTimeout(() => {
+            didHold = true;
+            openOracleRulings(item.name);
           }, 450);
         });
         btn.addEventListener('pointerup', () => {
-          clearTimeout(histHoldTimer);
-          if (!histDidHold) {
+          clearTimeout(holdTimer);
+          if (!didHold) {
             displayCard(item, true);
           }
         });
-        btn.addEventListener('pointercancel', () => clearTimeout(histHoldTimer));
-        btn.addEventListener('pointerleave', () => clearTimeout(histHoldTimer));
+        btn.addEventListener('pointercancel', () => clearTimeout(holdTimer));
+        btn.addEventListener('pointerleave', () => clearTimeout(holdTimer));
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openOracleRulings(item.name);
+        });
 
         historyStrip.appendChild(btn);
       });
@@ -652,7 +723,7 @@
       historyItems.unshift(entry);
       renderHistory();
 
-      if (db && currentUser) {
+      if (db && currentUser && hasJoinedRoom && roomCode) {
         try {
           const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
           await setDoc(roomRef, { lastCard: entry, lifeTotals }, { merge: true });
@@ -666,7 +737,7 @@
 
     async function syncLifeTotals() {
       updateLifeUI();
-      if (db && currentUser) {
+      if (db && currentUser && hasJoinedRoom && roomCode) {
         try {
           const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
           await setDoc(roomRef, { lifeTotals, cmdDamage }, { merge: true });
@@ -705,17 +776,15 @@
             await cameraTrack.applyConstraints({ advanced: [adv] }).catch(() => {});
           }
 
-          // Configure hardware zoom slider if supported; otherwise fall back to digital zoom
           if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
             hasHardwareZoom = true;
             zoomSlider.min = caps.zoom.min;
             zoomSlider.max = Math.min(caps.zoom.max, 4);
             zoomSlider.step = caps.zoom.step || 0.1;
-            const zMin = caps.zoom.min;
-            currentZoom = zMin;
-            zoomSlider.value = zMin;
-            zoomVal.textContent = `${Number(zMin).toFixed(1)}x`;
-            await cameraTrack.applyConstraints({ advanced: [{ zoom: zMin }] }).catch(() => {});
+            const zCur = cameraTrack.getSettings().zoom || caps.zoom.min;
+            currentZoom = zCur;
+            zoomSlider.value = zCur;
+            zoomVal.textContent = `${Number(zCur).toFixed(1)}x`;
           } else {
             hasHardwareZoom = false;
             zoomSlider.min = 1;
@@ -726,7 +795,7 @@
             zoomVal.textContent = '1.0x';
           }
         }
-        statusPill.textContent = 'Ready — center card in box';
+        statusPill.textContent = ortSession ? 'Ready — center card in box' : 'Load DB to auto-scan';
       } catch (err) {
         console.warn('Camera error:', err);
         emptyState.classList.remove('hidden');
@@ -734,7 +803,6 @@
       }
     }
 
-    // Camera / Guide Zoom slider (uses native hardware zoom when available, else digital scale)
     zoomSlider.addEventListener('input', async (e) => {
       e.stopPropagation();
       const val = parseFloat(zoomSlider.value);
@@ -757,7 +825,6 @@
         loadOnnxDbBtn.disabled = true;
         importProgressWrap.classList.remove('hidden');
 
-        // Relative fetch() fails inside blob:/file:/sandboxed preview URLs
         if (!/^https?:$/i.test(window.location.protocol)) {
           throw new Error('Open index.html from a web server (e.g. localhost or Netlify) so it can load the .onnx and .bin files.');
         }
@@ -770,10 +837,8 @@
         importProgressBar.style.width = '15%';
         importStats.textContent = 'Loading mobilenet_v3_small.onnx…';
 
-        // Use WASM backend so MobileNetV3's HardSigmoid operator is fully supported
-        const providers = ['wasm'];
         ortSession = await ort.InferenceSession.create(modelUrl, {
-          executionProviders: providers,
+          executionProviders: ['wasm'],
           graphOptimizationLevel: 'all'
         });
 
@@ -794,6 +859,7 @@
         const count = embedMeta.length;
         dbCountBadge.textContent = count.toLocaleString();
         importStats.textContent = `Loaded ${count.toLocaleString()} cards (${(buf.byteLength / (1024 * 1024)).toFixed(1)} MB).`;
+        statusPill.textContent = 'Ready — center card in box';
         showToast(`DB ready: ${count.toLocaleString()} cards`);
       } catch (err) {
         console.error('DB load error:', err);
@@ -809,96 +875,136 @@
       const vh = videoEl.videoHeight;
       if (!vw || !vh) return null;
 
-      // Clear any previous overlay drawing
-      if (detectOverlay && detectOverlayCtx) {
-        detectOverlayCtx.clearRect(0, 0, detectOverlay.width, detectOverlay.height);
-      }
-
-      // Compute the exact area inside the centered #guide-box mapped to video coordinates
       const vRect = videoEl.getBoundingClientRect();
       const gRect = guideBox.getBoundingClientRect();
-
-      const dispScale = Math.max(vRect.width / vw, vRect.height / vh);
-      const dispW = vw * dispScale;
-      const dispH = vh * dispScale;
+      const scale = Math.max(vRect.width / vw, vRect.height / vh);
+      const dispW = vw * scale;
+      const dispH = vh * scale;
       const offX = (vRect.width - dispW) / 2;
       const offY = (vRect.height - dispH) / 2;
 
-      // Account for digital zoom (transform: scale) if hardware zoom is not available
-      const z = hasHardwareZoom ? 1 : currentZoom;
-      const gx = (gRect.left - vRect.left - vRect.width / 2) / z + vRect.width / 2;
-      const gy = (gRect.top - vRect.top - vRect.height / 2) / z + vRect.height / 2;
-      const gw = gRect.width / z;
-      const gh = gRect.height / z;
+      let sx = (gRect.left - vRect.left - offX) / scale;
+      let sy = (gRect.top - vRect.top - offY) / scale;
+      let sw = gRect.width / scale;
+      let sh = gRect.height / scale;
 
-      const sx = Math.max(0, (gx - offX) / dispScale);
-      const sy = Math.max(0, (gy - offY) / dispScale);
-      const sw = Math.min(vw - sx, gw / dispScale);
-      const sh = Math.min(vh - sy, gh / dispScale);
+      const trimX = sw * 0.06;
+      const trimY = sh * 0.06;
+      sx = Math.max(0, sx + trimX);
+      sy = Math.max(0, sy + trimY);
+      sw = Math.min(vw - sx, sw - trimX * 2);
+      sh = Math.min(vh - sy, sh - trimY * 2);
 
       cropCanvas.width = 224;
       cropCanvas.height = 224;
-      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
 
-      // In 45° Stand mode, de-skew the trapezoid back into a flat 224x224 card using OpenCV.js
-      if (tiltMode) {
-        if (window.cv && typeof cv.getPerspectiveTransform === 'function') {
-          let src = null, dst = null, srcTri = null, dstTri = null, M = null;
-          try {
-            // Pull a slightly wider bottom edge so the tilted bottom corners aren't clipped
-            const padX = sw * 0.08;
-            const wsx = Math.max(0, sx - padX);
-            const wsw = Math.min(vw - wsx, sw + padX * 2);
-            cropCtx.drawImage(videoEl, wsx, sy, wsw, sh, 0, 0, 224, 224);
+      if (!tiltMode) {
+        cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
+      } else if (window.cv && cv.Mat) {
+        cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 224, 224);
+        let src = null, gray = null, blurred = null, edges = null, contours = null, hierarchy = null;
+        let srcTri = null, dstTri = null, M = null, warped = null;
+        try {
+          src = cv.imread(cropCanvas);
+          gray = new cv.Mat();
+          blurred = new cv.Mat();
+          edges = new cv.Mat();
+          contours = new cv.MatVector();
+          hierarchy = new cv.Mat();
 
-            src = cv.imread(cropCanvas);
-            dst = new cv.Mat();
-            // Approximate the tilted card trapezoid inside the guide crop (narrower top, wider bottom)
-            const inset = 36; // pixels pinched inward at top-left & top-right
-            srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-              inset, 0,
-              224 - inset, 0,
-              224, 224,
-              0, 224,
-            ]);
-            dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-              0, 0,
-              224, 0,
-              224, 224,
-              0, 224,
-            ]);
-            M = cv.getPerspectiveTransform(srcTri, dstTri);
-            cv.warpPerspective(src, dst, M, new cv.Size(224, 224));
-            cv.imshow(cropCanvas, dst);
-          } catch (err) {
-            console.warn('45° de-skew skipped:', err);
-          } finally {
-            if (src) src.delete();
-            if (dst) dst.delete();
-            if (srcTri) srcTri.delete();
-            if (dstTri) dstTri.delete();
-            if (M) M.delete();
+          cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+          cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
+          cv.Canny(blurred, edges, 50, 150);
+          cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+          let bestQuad = null;
+          let maxArea = 224 * 224 * 0.2;
+          for (let i = 0; i < contours.size(); i++) {
+            const cnt = contours.get(i);
+            const area = cv.contourArea(cnt);
+            if (area > maxArea) {
+              const peri = cv.arcLength(cnt, true);
+              const approx = new cv.Mat();
+              cv.approxPolyDP(cnt, approx, 0.03 * peri, true);
+              if (approx.rows === 4) {
+                if (bestQuad) bestQuad.delete();
+                bestQuad = approx;
+                maxArea = area;
+              } else {
+                approx.delete();
+              }
+            }
+            cnt.delete();
           }
-        } else {
-          console.warn('OpenCV.js not loaded yet — 45° de-skew skipped');
+
+          let pts;
+          if (bestQuad) {
+            const rawPts = [];
+            for (let i = 0; i < 4; i++) {
+              rawPts.push({ x: bestQuad.data32S[i * 2], y: bestQuad.data32S[i * 2 + 1] });
+            }
+            bestQuad.delete();
+            const sumSorted = [...rawPts].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+            const diffSorted = [...rawPts].sort((a, b) => (a.y - a.x) - (b.y - b.x));
+            pts = [sumSorted[0], diffSorted[0], sumSorted[3], diffSorted[3]];
+          } else {
+            const inset = 224 * 0.16;
+            pts = [
+              { x: inset, y: 0 },
+              { x: 224 - inset, y: 0 },
+              { x: 224, y: 224 },
+              { x: 0, y: 224 }
+            ];
+          }
+
+          srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+            pts[0].x, pts[0].y,
+            pts[1].x, pts[1].y,
+            pts[2].x, pts[2].y,
+            pts[3].x, pts[3].y
+          ]);
+          dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+            0, 0,
+            224, 0,
+            224, 224,
+            0, 224
+          ]);
+          M = cv.getPerspectiveTransform(srcTri, dstTri);
+          warped = new cv.Mat();
+          cv.warpPerspective(src, warped, M, new cv.Size(224, 224), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+          cv.imshow(cropCanvas, warped);
+        } catch (err) {
+          console.warn('OpenCV warp fallback:', err);
+        } finally {
+          [src, gray, blurred, edges, contours, hierarchy, srcTri, dstTri, M, warped].forEach((m) => {
+            if (m && typeof m.delete === 'function') m.delete();
+          });
+        }
+      } else {
+        const topInsetRatio = 0.16;
+        for (let y = 0; y < 224; y++) {
+          const t = y / 223;
+          const rowInset = sw * topInsetRatio * (1 - t);
+          const rowSx = sx + rowInset;
+          const rowSw = Math.max(1, sw - rowInset * 2);
+          const rowSy = sy + sh * t;
+          const rowSh = Math.max(1, sh / 224);
+          cropCtx.drawImage(videoEl, rowSx, rowSy, rowSw, rowSh, 0, y, 224, 1);
         }
       }
 
-      const imageData = cropCtx.getImageData(0, 0, 224, 224).data;
+      const data = cropCtx.getImageData(0, 0, 224, 224).data;
       const floatData = new Float32Array(3 * 224 * 224);
+      const planeSize = 224 * 224;
       const mean = [0.485, 0.456, 0.406];
       const std = [0.229, 0.224, 0.225];
-      const pixelCount = 224 * 224;
 
-      for (let i = 0; i < pixelCount; i++) {
-        const r = imageData[i * 4] / 255;
-        const g = imageData[i * 4 + 1] / 255;
-        const b = imageData[i * 4 + 2] / 255;
-        floatData[i] = (r - mean[0]) / std[0];
-        floatData[pixelCount + i] = (g - mean[1]) / std[1];
-        floatData[2 * pixelCount + i] = (b - mean[2]) / std[2];
+      for (let i = 0; i < planeSize; i++) {
+        const p = i * 4;
+        floatData[i] = (data[p] / 255 - mean[0]) / std[0];
+        floatData[planeSize + i] = (data[p + 1] / 255 - mean[1]) / std[1];
+        floatData[planeSize * 2 + i] = (data[p + 2] / 255 - mean[2]) / std[2];
       }
-
       return new ort.Tensor('float32', floatData, [1, 3, 224, 224]);
     }
 
@@ -907,133 +1013,54 @@
       const inputTensor = preprocessGuideCropToTensor();
       if (!inputTensor) return null;
 
-      const inputName = ortSession.inputNames[0];
-      const results = await ortSession.run({ [inputName]: inputTensor });
-      const outputName = ortSession.outputNames[0];
-      const emb = results[outputName].data;
+      const results = await ortSession.run({ input: inputTensor });
+      const raw = results.embedding.data;
 
-      // L2-normalize the embedding
       let normSq = 0;
-      for (let i = 0; i < EMBED_DIM; i++) normSq += emb[i] * emb[i];
-      const norm = Math.sqrt(normSq) || 1;
+      for (let i = 0; i < EMBED_DIM; i++) normSq += raw[i] * raw[i];
+      const invNorm = 1 / (Math.sqrt(normSq) || 1);
       const q = new Float32Array(EMBED_DIM);
-      for (let i = 0; i < EMBED_DIM; i++) q[i] = emb[i] / norm;
+      for (let i = 0; i < EMBED_DIM; i++) q[i] = raw[i] * invNorm;
 
-      // Cosine similarity (dot product) against all card embeddings
-      const n = embedMeta.length;
+      let bestIdx = -1;
       let bestScore = -1;
       let secondScore = -1;
-      let bestIdx = -1;
+      const count = embedMeta.length;
 
-      for (let row = 0; row < n; row++) {
-        const offset = row * EMBED_DIM;
+      for (let c = 0; c < count; c++) {
+        const base = c * EMBED_DIM;
         let dot = 0;
-        for (let i = 0; i < EMBED_DIM; i++) {
-          dot += q[i] * embedMatrix[offset + i];
+        for (let i = 0; i < EMBED_DIM; i += 4) {
+          dot +=
+            q[i] * embedMatrix[base + i] +
+            q[i + 1] * embedMatrix[base + i + 1] +
+            q[i + 2] * embedMatrix[base + i + 2] +
+            q[i + 3] * embedMatrix[base + i + 3];
         }
         if (dot > bestScore) {
           secondScore = bestScore;
           bestScore = dot;
-          bestIdx = row;
+          bestIdx = c;
         } else if (dot > secondScore) {
           secondScore = dot;
         }
       }
 
-      const best = bestIdx >= 0 ? embedMeta[bestIdx] : null;
-      if (best && bestScore >= EMBED_SIM_THRESHOLD && bestScore - secondScore >= EMBED_SIM_MARGIN) {
-        return { name: best.name, imageUrl: best.imageUrl, score: bestScore };
+      const margin = bestScore - Math.max(0, secondScore);
+      if (bestIdx >= 0 && bestScore >= EMBED_SIM_THRESHOLD && margin >= EMBED_SIM_MARGIN) {
+        return { ...embedMeta[bestIdx], score: bestScore, margin };
       }
-      return { name: null, candidate: best ? best.name : null, score: bestScore };
-    }
-    // ----- Title OCR (90° CW) -----
-    async function initOcrWorker() {
-      if (ocrWorker || !window.Tesseract) return ocrWorker;
-      statusPill.textContent = 'Loading OCR…';
-      ocrWorker = await Tesseract.createWorker('eng');
-      await ocrWorker.setParameters({
-        tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,'- /",
-        tessedit_pageseg_mode: '7', // Single text line
-      });
-      statusPill.textContent = 'Align sideways title in yellow bar';
-      return ocrWorker;
-    }
-
-    async function matchCardWithTitleOcr() {
-      if (!window.Tesseract) return null;
-      const vw = videoEl.videoWidth;
-      const vh = videoEl.videoHeight;
-      if (!vw || !vh) return null;
-
-      await initOcrWorker();
-
-      const vRect = videoEl.getBoundingClientRect();
-      const tRect = titleOcrBox.getBoundingClientRect();
-      if (!tRect.width || !tRect.height) return null;
-
-      const dispScale = Math.min(vRect.width / vw, vRect.height / vh);
-      const dispW = vw * dispScale;
-      const dispH = vh * dispScale;
-      const offX = (vRect.width - dispW) / 2;
-      const offY = (vRect.height - dispH) / 2;
-
-      const z = hasHardwareZoom ? 1 : currentZoom;
-      const tx = (tRect.left - vRect.left - vRect.width / 2) / z + vRect.width / 2;
-      const ty = (tRect.top - vRect.top - vRect.height / 2) / z + vRect.height / 2;
-      const tw = tRect.width / z;
-      const th = tRect.height / z;
-
-      const sx = Math.max(0, (tx - offX) / dispScale);
-      const sy = Math.max(0, (ty - offY) / dispScale);
-      const sw = Math.min(vw - sx, tw / dispScale);
-      const sh = Math.min(vh - sy, th / dispScale);
-
-      // Rotate 90° counter-clockwise so the 90° CW card title is horizontal & readable for OCR
-      // Downscale to max 600px wide so Tesseract finishes fast while keeping letters sharp
-      const rawW = Math.round(sh);
-      const rawH = Math.round(sw);
-      const maxOcrW = 600;
-      const scale = rawW > maxOcrW ? maxOcrW / rawW : 1;
-      const outW = Math.max(1, Math.round(rawW * scale));
-      const outH = Math.max(1, Math.round(rawH * scale));
-      cropCanvas.width = outW;
-      cropCanvas.height = outH;
-      cropCtx.save();
-      cropCtx.translate(0, outH);
-      cropCtx.rotate(-Math.PI / 2);
-      // After -90° rotation, destination width maps to outH and destination height maps to outW
-      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, outH, outW);
-      cropCtx.restore();
-
-      const { data } = await ocrWorker.recognize(cropCanvas);
-      const rawText = (data.text || '').replace(/\s+/g, ' ').trim();
-      if (rawText.length < 3) return { name: null, ocrText: rawText };
-
-      // Check local cache first to skip Scryfall network round-trip
-      const cacheKey = rawText.toLowerCase();
-      if (ocrCache.has(cacheKey)) {
-        return { ...ocrCache.get(cacheKey), ocrText: rawText };
-      }
-
-      // Fuzzy match against Scryfall
-      const resp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(rawText)}`);
-      if (!resp.ok) return { name: null, ocrText: rawText };
-      const card = await resp.json();
-      const imageUrl =
-        (card.image_uris && card.image_uris.normal) ||
-        (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
-      if (!imageUrl) return { name: null, ocrText: rawText };
-      const result = { name: card.name, imageUrl, score: 1 };
-      ocrCache.set(cacheKey, result);
-      return { ...result, ocrText: rawText };
+      return { name: null, candidate: bestIdx >= 0 ? embedMeta[bestIdx].name : '', score: bestScore, margin };
     }
 
     // ----- Auto-Scan Motion Loop -----
+    let autoScanInterval = null;
     function startAutoScanLoop() {
+      if (autoScanInterval) return;
       diffCanvas.width = DIFF_WIDTH;
       diffCanvas.height = DIFF_HEIGHT;
 
-      setInterval(async () => {
+      autoScanInterval = setInterval(async () => {
         if (!autoScanEnabled || isMatching || !videoEl.videoWidth) return;
 
         diffCtx.drawImage(videoEl, 0, 0, DIFF_WIDTH, DIFF_HEIGHT);
@@ -1056,7 +1083,6 @@
         prevFrameData = gray;
 
         const now = Date.now();
-        // Keep the displayed card locked for 6 seconds before movement returns to camera guide
         if (now < displayLockUntil) {
           return;
         }
@@ -1068,24 +1094,41 @@
           if (!mainCardImg.classList.contains('hidden')) {
             clearDisplayedCard();
           }
-          statusPill.textContent = 'Hold steady…';
+          if (ortSession) statusPill.textContent = 'Hold steady…';
           return;
         }
 
         if (
+          ortSession &&
           now - lastMotionTime >= SETTLE_DURATION_MS &&
           now - lastScanTimestamp >= SCAN_COOLDOWN_MS
         ) {
           isMatching = true;
-          statusPill.textContent = 'Reading title…';
+          statusPill.textContent = 'Scanning…';
           try {
-            const match = await matchCardWithTitleOcr();
+            const match = await matchCardWithOnnx();
             if (match && match.name) {
-              lastScanTimestamp = Date.now();
-              statusPill.textContent = `OCR: ${match.name}`;
-              await broadcastCard(match);
+              if (match.name === lastCandidateName) {
+                lastCandidateCount += 1;
+              } else {
+                lastCandidateName = match.name;
+                lastCandidateCount = 1;
+              }
+
+              if (lastCandidateCount >= 2) {
+                lastScanTimestamp = Date.now();
+                lastCandidateName = null;
+                lastCandidateCount = 0;
+                statusPill.textContent = `${match.name} (${Math.round(match.score * 100)}%)`;
+                await broadcastCard(match);
+              } else {
+                statusPill.textContent = `Confirming ${match.name}…`;
+              }
             } else if (match) {
-              statusPill.textContent = match.ocrText ? `Read "${match.ocrText}" — no match` : 'Align title in yellow bar';
+              lastCandidateName = null;
+              lastCandidateCount = 0;
+              const pct = Math.round(match.score * 100);
+              statusPill.textContent = match.candidate ? `Uncertain ${pct}%: ${match.candidate}` : 'No match — hold closer';
             }
           } catch (err) {
             console.error('Scan error:', err);
@@ -1097,9 +1140,7 @@
       }, 180);
     }
 
-    // ----- Quick Search removed (replaced by interactive 4-player life bar) -----
-
-    // ----- Interactive 4-Player Life Bar (tap left -1, tap right +1, long-press for full modal) -----
+    // ----- Interactive 4-Player Life Bar -----
     let lifeHoldTimer = null;
     let lifeDidHold = false;
     document.querySelectorAll('[data-strip-delta]').forEach((btn) => {
@@ -1126,7 +1167,7 @@
 
     // ----- Firebase Room Sync -----
     function subscribeToRoom() {
-      if (!db || !currentUser) return;
+      if (!db || !currentUser || !hasJoinedRoom || !roomCode) return;
       if (unsubRoom) unsubRoom();
       if (unsubHistory) unsubHistory();
 
@@ -1157,7 +1198,6 @@
     }
 
     async function initFirebase() {
-      // Paste your own Firebase web app config below so all tablets sync on Netlify / GitHub Pages
       const OWN_FIREBASE_CONFIG = {
         apiKey: "AIzaSyDIuobN934-fe9MMn-7BVZk6SJD5j5eCRI",
         authDomain: "commanderlink-f0ee2.firebaseapp.com",
@@ -1195,6 +1235,17 @@
     }
 
     // ----- UI Event Listeners -----
+    tiltModeBtn.addEventListener('click', () => {
+      unlockAudio();
+      tiltMode = !tiltMode;
+      tiltModeBtn.textContent = tiltMode ? '45° Stand' : 'Flat';
+      tiltModeBtn.className = tiltMode
+        ? 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-600/20 text-amber-300 border border-amber-500/40 transition'
+        : 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700 transition';
+      guideBox.style.transform = tiltMode ? 'perspective(550px) rotateX(28deg)' : '';
+      showToast(tiltMode ? '45° Stand mode: trapezoid de-skew ON' : 'Flat mode: overhead crop ON');
+    });
+
     autoScanBtn.addEventListener('click', () => {
       unlockAudio();
       autoScanEnabled = !autoScanEnabled;
@@ -1211,12 +1262,6 @@
     });
 
     // Life Tracker Modal
-    document.querySelectorAll('[data-life-open]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        unlockAudio();
-        lifeModal.classList.remove('hidden');
-      });
-    });
     closeLifeBtn.addEventListener('click', () => lifeModal.classList.add('hidden'));
     resetLifeBtn.addEventListener('click', () => {
       lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
@@ -1230,6 +1275,17 @@
         lifeTotals[p] = (lifeTotals[p] || 40) + delta;
         syncLifeTotals();
       });
+    });
+
+    // Oracle Rulings Modal
+    rulingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      openOracleRulings(currentDisplayedCardName);
+    });
+    closeRulingsBtn.addEventListener('click', () => rulingsModal.classList.add('hidden'));
+    rulingsModal.addEventListener('click', (e) => {
+      if (e.target === rulingsModal) rulingsModal.classList.add('hidden');
     });
 
     // Room Pairing Modal
@@ -1258,30 +1314,29 @@
     pairCancelBtn.addEventListener('click', () => pairModal.classList.add('hidden'));
     pairSaveBtn.addEventListener('click', () => {
       const next = pairRoomInput.value.trim().toUpperCase();
-      if (next) roomCode = next;
+      if (!next || next.length < 3) {
+        showToast('Enter a room code (3+ chars)');
+        return;
+      }
+      roomCode = next;
       mySeat = selectedSeatTemp;
+      hasJoinedRoom = true;
       updateHeaderUI();
       pairModal.classList.add('hidden');
       subscribeToRoom();
       showToast(`Joined Room ${roomCode} as ${PLAYER_META[mySeat].label}`);
     });
 
+    // DB Import Modal
+    openDbBtn.addEventListener('click', () => importModal.classList.remove('hidden'));
+    closeDbBtn.addEventListener('click', () => importModal.classList.add('hidden'));
+    loadOnnxDbBtn.addEventListener('click', loadOnnxDatabase);
+
     // Dismiss displayed card early to return to camera guide
     clearCardBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       unlockAudio();
       clearDisplayedCard();
-    });
-
-    // Open Oracle Rulings for the currently displayed card
-    rulingsBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      unlockAudio();
-      if (currentDisplayedCardName) openRulingsForCard(currentDisplayedCardName);
-    });
-    closeRulingsBtn.addEventListener('click', () => rulingsModal.classList.add('hidden'));
-    rulingsModal.addEventListener('click', (e) => {
-      if (e.target === rulingsModal) rulingsModal.classList.add('hidden');
     });
 
     // ----- Netum NT-861 Bluetooth Thermal Printer + Voice Token Print -----
@@ -1338,16 +1393,15 @@
 
     async function sendEscPosBytes(bytes) {
       if (!btPrinterChar) return;
-      const chunkSize = 100; // Smaller BLE chunks prevent NT-861 buffer overflow
+      const chunkSize = 180;
       for (let i = 0; i < bytes.length; i += chunkSize) {
         const chunk = bytes.slice(i, i + chunkSize);
-        if (btPrinterChar.properties.write) {
-          // Acknowledged writes let the printer pace us so bytes aren't dropped
-          await btPrinterChar.writeValue(chunk);
-        } else {
+        if (btPrinterChar.properties.writeWithoutResponse) {
           await btPrinterChar.writeValueWithoutResponse(chunk);
-          await new Promise((r) => setTimeout(r, 25));
+        } else {
+          await btPrinterChar.writeValue(chunk);
         }
+        await new Promise((r) => setTimeout(r, 15));
       }
     }
 
@@ -1358,7 +1412,6 @@
       }
       showToast(`Printing ${label}…`);
 
-      // Load card/token image (CORS-enabled from Scryfall)
       const img = await new Promise((resolve, reject) => {
         const el = new Image();
         el.crossOrigin = 'anonymous';
@@ -1367,7 +1420,6 @@
         el.src = imgUrl;
       });
 
-      // Standard MTG card width on 203 DPI thermal printer: 63mm ≈ 504px (multiple of 8)
       const targetW = 504;
       const targetH = Math.round(targetW * (88 / 63));
       const pCanvas = document.createElement('canvas');
@@ -1378,7 +1430,6 @@
       pCtx.fillRect(0, 0, targetW, targetH);
       pCtx.drawImage(img, 0, 0, targetW, targetH);
 
-      // Floyd-Steinberg dithering to crisp 1-bit B&W
       const imgData = pCtx.getImageData(0, 0, targetW, targetH);
       const d = imgData.data;
       const gray = new Float32Array(targetW * targetH);
@@ -1402,38 +1453,32 @@
         }
       }
 
-      // Initialize printer & center align
-      await sendEscPosBytes(new Uint8Array([0x1b, 0x40, 0x1b, 0x61, 0x01]));
-
-      // Send image in clean horizontal bands (24 rows each) so the NT-861 never drops bytes
       const widthBytes = targetW / 8;
       const xL = widthBytes & 0xff;
       const xH = (widthBytes >> 8) & 0xff;
-      const bandHeight = 24;
+      const yL = targetH & 0xff;
+      const yH = (targetH >> 8) & 0xff;
 
-      for (let y0 = 0; y0 < targetH; y0 += bandHeight) {
-        const h = Math.min(bandHeight, targetH - y0);
-        const yL = h & 0xff;
-        const yH = (h >> 8) & 0xff;
-        const band = new Uint8Array(8 + widthBytes * h);
-        band.set([0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH], 0);
-        for (let row = 0; row < h; row++) {
-          const y = y0 + row;
-          for (let bx = 0; bx < widthBytes; bx++) {
-            let byte = 0;
-            for (let bit = 0; bit < 8; bit++) {
-              const x = bx * 8 + bit;
-              if (gray[y * targetW + x] === 0) byte |= 0x80 >> bit;
-            }
-            band[8 + row * widthBytes + bx] = byte;
+      const header = [0x1b, 0x40, 0x1b, 0x61, 0x01, 0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH];
+      const raster = new Uint8Array(widthBytes * targetH);
+      for (let y = 0; y < targetH; y++) {
+        for (let bx = 0; bx < widthBytes; bx++) {
+          let byte = 0;
+          for (let bit = 0; bit < 8; bit++) {
+            const x = bx * 8 + bit;
+            if (gray[y * targetW + x] === 0) byte |= 0x80 >> bit;
           }
+          raster[y * widthBytes + bx] = byte;
         }
-        await sendEscPosBytes(band);
       }
+      const footer = [0x0a, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x01];
 
-      // Wait briefly for the print head to finish, then feed & cut cleanly (GS V 66 0)
-      await new Promise((r) => setTimeout(r, 250));
-      await sendEscPosBytes(new Uint8Array([0x0a, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00]));
+      const payload = new Uint8Array(header.length + raster.length + footer.length);
+      payload.set(header, 0);
+      payload.set(raster, header.length);
+      payload.set(footer, header.length + raster.length);
+
+      await sendEscPosBytes(payload);
       showToast(`Printed ${label}!`);
     }
 
@@ -1442,7 +1487,6 @@
       if (!clean) return;
       showToast(`Looking up "${clean}"…`);
       try {
-        // Parse spoken P/T, keywords, and colors into Scryfall syntax
         let text = clean.toLowerCase();
         const wordNums = { zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10' };
         Object.entries(wordNums).forEach(([w, n]) => {
@@ -1450,21 +1494,18 @@
         });
 
         const parts = ['t:token'];
-
-        // 1. Power / Toughness: matches "1/1", "1 / 1", "1 1", "1 by 1", or "11" (common STT for "1/1")
         let ptMatch = text.match(/\b(\d+)\s*(?:\/|by|-|\s)\s*(\d+)\b/);
         if (ptMatch) {
           parts.push(`pow=${ptMatch[1]}`, `tou=${ptMatch[2]}`);
           text = text.replace(ptMatch[0], ' ');
         } else {
-          const compactPt = text.match(/\b([1-9])\1\b/); // e.g. "11" -> 1/1, "22" -> 2/2, "33" -> 3/3
+          const compactPt = text.match(/\b([1-9])\1\b/);
           if (compactPt) {
             parts.push(`pow=${compactPt[1]}`, `tou=${compactPt[1]}`);
             text = text.replace(compactPt[0], ' ');
           }
         }
 
-        // 2. Common keywords / traits
         const keywords = [
           'first strike', 'double strike', 'flying', 'lifelink', 'vigilance',
           'trample', 'haste', 'deathtouch', 'menace', 'reach', 'hexproof',
@@ -1478,7 +1519,6 @@
           }
         });
 
-        // 3. Colors
         const colors = { white: 'w', blue: 'u', black: 'b', red: 'r', green: 'g', colorless: 'c' };
         Object.entries(colors).forEach(([name, code]) => {
           const re = new RegExp(`\\b${name}\\b`, 'i');
@@ -1488,38 +1528,28 @@
           }
         });
 
-        // Remaining words are the token name/type (e.g. "soldier", "spirit", "treasure")
         const remainder = text.replace(/\btoken\b/g, ' ').replace(/\s+/g, ' ').trim();
         if (remainder) parts.push(remainder);
 
         const smartQuery = parts.join(' ');
         let card = null;
 
-        // First try the smart Scryfall token query
-        const smartResp = await fetch(
-          `https://api.scryfall.com/cards/search?q=${encodeURIComponent(smartQuery)}`
-        );
+        const smartResp = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(smartQuery)}`);
         if (smartResp.ok) {
           const smartData = await smartResp.json();
           if (smartData.data && smartData.data.length) card = smartData.data[0];
         }
 
-        // Fallback to simple token search if smart query had no match
         if (!card && remainder) {
-          const tokResp = await fetch(
-            `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token ${remainder}`)}`
-          );
+          const tokResp = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token ${remainder}`)}`);
           if (tokResp.ok) {
             const tokData = await tokResp.json();
             if (tokData.data && tokData.data.length) card = tokData.data[0];
           }
         }
 
-        // Final fallback to fuzzy card search
         if (!card) {
-          const fuzzResp = await fetch(
-            `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(clean)}`
-          );
+          const fuzzResp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(clean)}`);
           if (fuzzResp.ok) card = await fuzzResp.json();
         }
         if (!card) throw new Error(`No token found for "${clean}"`);
@@ -1573,7 +1603,6 @@
     const onTokenPressEnd = () => {
       clearTimeout(tokenHoldTimer);
       if (!tokenDidHold) {
-        // Short tap connects/pairs the Netum NT-861
         connectBtPrinter();
       }
     };
@@ -1582,14 +1611,60 @@
     tokenPrintBtn.addEventListener('pointerup', onTokenPressEnd);
     tokenPrintBtn.addEventListener('pointercancel', () => clearTimeout(tokenHoldTimer));
 
+    // ----- Room Selection Splash Screen Logic -----
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      return code;
+    }
+
+    function updateSplashSeatButtons() {
+      document.querySelectorAll('.splash-seat-btn').forEach((b) => {
+        const active = b.getAttribute('data-splash-seat') === splashSeatTemp;
+        b.className = active
+          ? 'splash-seat-btn py-2.5 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300 transition'
+          : 'splash-seat-btn py-2.5 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300 transition';
+      });
+    }
+
+    splashRandomBtn.addEventListener('click', () => {
+      splashRoomInput.value = generateRoomCode();
+    });
+
+    document.querySelectorAll('.splash-seat-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        splashSeatTemp = btn.getAttribute('data-splash-seat');
+        updateSplashSeatButtons();
+      });
+    });
+
+    splashJoinBtn.addEventListener('click', () => {
+      unlockAudio();
+      const entered = splashRoomInput.value.trim().toUpperCase();
+      if (!entered || entered.length < 3) {
+        showToast('Enter or generate a room code (3+ chars)');
+        splashRoomInput.focus();
+        return;
+      }
+      roomCode = entered;
+      mySeat = splashSeatTemp;
+      hasJoinedRoom = true;
+      updateHeaderUI();
+      splashScreen.classList.add('hidden');
+      subscribeToRoom();
+      startCamera();
+      startAutoScanLoop();
+      showToast(`Joined Room ${roomCode} as ${PLAYER_META[mySeat].label}`);
+    });
+
     // ----- Init -----
     window.addEventListener('DOMContentLoaded', () => {
-      updateHeaderUI();
+      headerRoom.textContent = '----';
       updateLifeUI();
       renderHistory();
-      startCamera();
-      initOcrWorker().catch(() => {});
-      startAutoScanLoop();
       initFirebase();
     });
   </script>
