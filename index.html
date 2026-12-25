@@ -1,4 +1,228 @@
-<!-- ... existing code ... -->
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MTG Commander 4-Player Card Scanner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #09090b;
+      color: #f4f4f5;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes popIn {
+      0% { transform: scale(0.92); opacity: 0.4; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .card-pop { animation: popIn 0.22s ease-out forwards; }
+  </style>
+</head>
+<body class="h-[100dvh] w-screen overflow-hidden flex flex-col select-none bg-zinc-950 text-zinc-100">
+
+  <!-- Full-Screen Landing Page / Room Selection Gate -->
+  <div id="splash-screen" class="fixed inset-0 z-[100] bg-zinc-950 flex flex-col items-center justify-center p-4 sm:p-6 overflow-y-auto">
+    <div class="w-full max-w-md rounded-3xl bg-zinc-900 border border-zinc-800 shadow-2xl p-6 sm:p-7 flex flex-col gap-5">
+      <div class="text-center">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-2xl mb-3">
+          ⚔️
+        </div>
+        <h1 class="text-2xl font-black tracking-tight text-white">Commander Sync</h1>
+        <p class="text-xs text-zinc-400 mt-1">Enter a room code or generate a random one, then pick your seat to join the table.</p>
+      </div>
+
+      <!-- Room Code Input + Random Generator -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <label for="splash-room-input" class="text-xs font-bold uppercase tracking-wider text-zinc-400">Room Code</label>
+          <button id="splash-random-btn" type="button" class="text-xs font-bold text-amber-400 hover:text-amber-300 active:scale-95 transition">
+            🎲 Generate Random
+          </button>
+        </div>
+        <input id="splash-room-input" type="text" maxlength="6" placeholder="e.g. A7K2"
+          class="w-full px-4 py-3 rounded-2xl bg-zinc-950 border-2 border-zinc-700 text-center font-mono text-2xl font-black tracking-[0.25em] text-white uppercase focus:outline-none focus:border-amber-400 transition" />
+        <p id="splash-error" class="hidden text-xs font-semibold text-rose-400 text-center">Please enter a room code (at least 2 characters).</p>
+      </div>
+
+      <!-- Player Seat Picker -->
+      <div class="space-y-2">
+        <label class="block text-xs font-bold uppercase tracking-wider text-zinc-400">Choose Your Seat</label>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button type="button" data-splash-seat="A" class="splash-seat-btn py-3 rounded-2xl border-2 text-sm font-bold bg-blue-600/20 border-blue-500 text-blue-300 transition">
+            P1 • Blue
+          </button>
+          <button type="button" data-splash-seat="B" class="splash-seat-btn py-3 rounded-2xl border-2 text-sm font-bold bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-red-500/50 transition">
+            P2 • Red
+          </button>
+          <button type="button" data-splash-seat="C" class="splash-seat-btn py-3 rounded-2xl border-2 text-sm font-bold bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-emerald-500/50 transition">
+            P3 • Green
+          </button>
+          <button type="button" data-splash-seat="D" class="splash-seat-btn py-3 rounded-2xl border-2 text-sm font-bold bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-amber-500/50 transition">
+            P4 • Amber
+          </button>
+        </div>
+      </div>
+
+      <button id="splash-join-btn" type="button"
+        class="w-full py-3.5 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-zinc-950 font-black text-base shadow-lg shadow-amber-500/20 transition">
+        Join Table →
+      </button>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="shrink-0 flex items-center justify-between px-3 py-2 bg-zinc-900/90 border-b border-zinc-800 backdrop-blur z-20">
+    <div class="flex items-center gap-2 min-w-0">
+      <div id="conn-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" title="Connection Status"></div>
+      <span class="font-bold text-sm tracking-tight truncate">Commander Sync</span>
+      <button id="room-btn" class="px-2 py-0.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-mono text-zinc-200 transition">
+        Room: <span id="header-room">----</span>
+      </button>
+      <span id="header-side" class="px-2 py-0.5 rounded-lg text-[11px] font-bold uppercase tracking-wider bg-blue-600/20 text-blue-400 border border-blue-500/40">
+        P1
+      </span>
+    </div>
+
+    <div class="flex items-center gap-1.5">
+      <button id="auto-scan-btn" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/40 transition">
+        Auto: ON
+      </button>
+      <button id="mute-toggle-btn" class="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 transition" title="Toggle Chime">
+        <span id="mute-icon">🔊</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Card Display + Integrated Camera & Guide -->
+  <main class="relative flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 overflow-hidden">
+    <div id="card-frame" class="relative w-full h-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-900 border-2 border-zinc-800 shadow-2xl flex items-center justify-center transition-colors duration-300">
+      <!-- Live Camera Feed -->
+      <video id="camera-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-contain"></video>
+
+      <!-- Dynamic Card-Lock Overlay (Title OCR 90° CW Strip) -->
+      <div id="guide-overlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
+        <!-- Enlarged Centered 90° CW Rotated Title Reader Bar -->
+        <div id="title-ocr-box" class="relative w-[14%] min-w-[76px] max-w-[140px] h-[92%] rounded-xl border-4 border-amber-400 bg-amber-400/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"></div>
+        <div id="status-pill" class="relative z-10 px-3 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 text-xs font-medium text-zinc-200 backdrop-blur">
+          Align sideways title in yellow bar
+        </div>
+      </div>
+
+      <!-- Empty / Waiting State (shown only if camera fails) -->
+      <div id="empty-state" class="hidden relative z-10 flex flex-col items-center justify-center text-center p-6">
+        <div class="text-4xl mb-2">📷</div>
+        <p class="text-sm font-semibold text-zinc-200">Camera unavailable</p>
+        <p class="text-xs text-zinc-400 mt-1">Allow camera permissions to scan cards.</p>
+      </div>
+
+      <!-- Displayed Scanned / Broadcast Card -->
+      <img id="main-card-img" src="" alt="Scanned Magic Card" class="hidden relative z-20 max-w-full max-h-full w-auto h-auto object-contain rounded-xl shadow-2xl" />
+
+      <!-- Cast Badge Overlay -->
+      <div id="cast-badge" class="hidden absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur bg-blue-600/90 text-white">
+        P1
+      </div>
+
+      <!-- Dismiss / Next Scan Button (bottom-right of main card display) -->
+      <button id="clear-card-btn" type="button" class="hidden absolute bottom-3 right-3 z-30 px-3 py-1.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 active:scale-95 border border-zinc-600/80 text-xs font-bold text-white shadow-xl backdrop-blur transition">
+        ✕ Scan Next
+      </button>
+
+      <!-- Oracle Rulings Button (bottom-left of main card display) -->
+      <button id="rulings-btn" type="button" class="hidden absolute bottom-3 left-3 z-30 px-3 py-1.5 rounded-full bg-amber-600/90 hover:bg-amber-500 active:scale-95 border border-amber-400/70 text-xs font-bold text-white shadow-xl backdrop-blur transition">
+        ⚖️ Rulings
+      </button>
+
+      <!-- Camera / Guide Zoom Slider -->
+      <div id="zoom-ctrl" class="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 backdrop-blur">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Zoom</span>
+        <input id="zoom-slider" type="range" min="1" max="3" step="0.1" value="1"
+          class="w-20 accent-blue-400 cursor-pointer" />
+        <span id="zoom-val" class="text-[10px] font-mono text-zinc-200 w-7 text-right">1.0x</span>
+      </div>
+    </div>
+  </main>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="pointer-events-none fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-zinc-900/95 border border-zinc-700 text-xs font-semibold text-white shadow-2xl opacity-0 transition-opacity duration-200"></div>
+
+  <!-- Synced History & Life Strip + Footer Controls -->
+  <footer class="shrink-0 flex flex-col gap-3 px-3 pt-2 pb-2.5 bg-zinc-900/95 border-t border-zinc-800 backdrop-blur z-20">
+    <!-- History Strip -->
+    <div class="flex items-center gap-2 min-w-0 -mt-1">
+      <div id="history-strip" class="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar min-h-[3.75rem] py-0.5">
+        <div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>
+      </div>
+    </div>
+
+    <!-- Compact 4-Player Life Strip + Token Print -->
+    <div class="flex items-center gap-2">
+      <div id="life-bar" class="flex-1 grid grid-cols-4 gap-1.5 min-w-0" title="Tap left to -1 • Tap right to +1 (own seat only) • Long-press for full Life & Commander Damage screen">
+        <!-- Player A -->
+        <div data-life-card="A" class="relative flex items-center justify-between rounded-xl bg-blue-950/70 border border-blue-500/50 overflow-hidden select-none h-12 transition-opacity">
+          <button type="button" data-strip-delta="-1" data-player="A" class="w-1/2 h-full flex items-center justify-start pl-2 text-blue-300/70 active:bg-blue-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="A" class="w-1/2 h-full flex items-center justify-end pr-2 text-blue-300/70 active:bg-blue-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-blue-300/80">P1</span>
+            <span id="strip-life-A" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+        <!-- Player B -->
+        <div data-life-card="B" class="relative flex items-center justify-between rounded-xl bg-red-950/70 border border-red-500/50 overflow-hidden select-none h-12 transition-opacity">
+          <button type="button" data-strip-delta="-1" data-player="B" class="w-1/2 h-full flex items-center justify-start pl-2 text-red-300/70 active:bg-red-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="B" class="w-1/2 h-full flex items-center justify-end pr-2 text-red-300/70 active:bg-red-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-red-300/80">P2</span>
+            <span id="strip-life-B" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+        <!-- Player C -->
+        <div data-life-card="C" class="relative flex items-center justify-between rounded-xl bg-emerald-950/70 border border-emerald-500/50 overflow-hidden select-none h-12 transition-opacity">
+          <button type="button" data-strip-delta="-1" data-player="C" class="w-1/2 h-full flex items-center justify-start pl-2 text-emerald-300/70 active:bg-emerald-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="C" class="w-1/2 h-full flex items-center justify-end pr-2 text-emerald-300/70 active:bg-emerald-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-emerald-300/80">P3</span>
+            <span id="strip-life-C" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+        <!-- Player D -->
+        <div data-life-card="D" class="relative flex items-center justify-between rounded-xl bg-amber-950/70 border border-amber-500/50 overflow-hidden select-none h-12 transition-opacity">
+          <button type="button" data-strip-delta="-1" data-player="D" class="w-1/2 h-full flex items-center justify-start pl-2 text-amber-300/70 active:bg-amber-800/60 text-sm font-bold">−</button>
+          <button type="button" data-strip-delta="1" data-player="D" class="w-1/2 h-full flex items-center justify-end pr-2 text-amber-300/70 active:bg-amber-600/50 text-sm font-bold">+</button>
+          <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+            <span class="text-[9px] font-bold uppercase tracking-wider text-amber-300/80">P4</span>
+            <span id="strip-life-D" class="text-base font-black tabular-nums text-white">40</span>
+          </div>
+        </div>
+      </div>
+      <button id="token-print-btn" type="button" class="shrink-0 h-12 px-3 rounded-xl bg-purple-700/80 hover:bg-purple-600 border border-purple-500/60 text-xs font-bold text-white transition" title="Tap to pair Netum NT-861 • Long-press to speak token name">
+        🖨️ Token
+      </button>
+    </div>
+  </footer>
+
+  <!-- Full-Screen 2x2 Commander Life & Commander Damage Modal -->
+  <div id="life-modal" class="hidden fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur flex flex-col p-3 gap-2.5">
+    <div class="shrink-0 flex items-center justify-between px-1">
+      <span class="text-sm font-bold text-white">Commander Life &amp; Damage</span>
+      <div class="flex items-center gap-2">
+        <button id="reset-life-btn" type="button" class="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs font-bold text-rose-300">
+          Reset 40
+        </button>
+        <button id="close-life-btn" type="button" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-white">
+          Done
+        </button>
+      </div>
+    </div>
+    <div class="flex-1 grid grid-cols-2 grid-rows-2 gap-2.5 min-h-0">
       <!-- Player A -->
       <div class="rounded-2xl bg-blue-950/70 border-2 border-blue-500/50 flex flex-col items-center justify-between p-3">
         <span class="text-xs font-bold uppercase tracking-wider text-blue-300">Player 1 (Blue)</span>
@@ -51,7 +275,230 @@
   </div>
 
   <!-- Room / Side Pairing Modal -->
-<!-- ... existing code ... -->
+  <div id="pair-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-zinc-900 border border-zinc-700 p-5 shadow-2xl">
+      <h2 class="text-lg font-bold text-white mb-1">Switch Room / Seat</h2>
+      <p class="text-xs text-zinc-400 mb-4">Enter the same Room Code on all 4 devices to sync cards and life totals live.</p>
+      <div class="flex items-center justify-between mb-1">
+        <label class="block text-xs font-semibold text-zinc-300">Room Code</label>
+        <button id="pair-random-btn" type="button" class="text-[11px] font-bold text-amber-400 hover:text-amber-300">🎲 Random</button>
+      </div>
+      <input id="pair-room-input" type="text" maxlength="6" placeholder="e.g. A7K2"
+        class="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-center font-mono text-lg tracking-widest text-white uppercase focus:outline-none focus:border-blue-500 mb-4" />
+      <label class="block text-xs font-semibold text-zinc-300 mb-1.5">Player Seat</label>
+      <div class="grid grid-cols-4 gap-2 mb-5">
+        <button data-seat="A" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300">P1 Blue</button>
+        <button data-seat="B" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300">P2 Red</button>
+        <button data-seat="C" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300">P3 Grn</button>
+        <button data-seat="D" class="seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300">P4 Amb</button>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button id="pair-cancel-btn" class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-200">Cancel</button>
+        <button id="pair-save-btn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white">Join Room</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Oracle Rulings Modal -->
+  <div id="rulings-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[80vh] flex flex-col rounded-2xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-900/95">
+        <div class="min-w-0 pr-3">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Oracle Rulings</p>
+          <h2 id="rulings-title" class="text-base font-bold text-white truncate">Card Name</h2>
+        </div>
+        <button id="close-rulings-btn" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
+          Close
+        </button>
+      </div>
+      <div id="rulings-body" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm text-zinc-200">
+        <p class="text-zinc-400 text-xs">Loading rulings…</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden processing canvases -->
+  <canvas id="diff-canvas" class="hidden"></canvas>
+  <canvas id="crop-canvas" class="hidden"></canvas>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // ----- DOM References -----
+    const splashScreen = document.getElementById('splash-screen');
+    const splashRoomInput = document.getElementById('splash-room-input');
+    const splashRandomBtn = document.getElementById('splash-random-btn');
+    const splashJoinBtn = document.getElementById('splash-join-btn');
+    const splashError = document.getElementById('splash-error');
+
+    const connDot = document.getElementById('conn-dot');
+    const headerRoom = document.getElementById('header-room');
+    const headerSide = document.getElementById('header-side');
+    const roomBtn = document.getElementById('room-btn');
+    const autoScanBtn = document.getElementById('auto-scan-btn');
+    const muteToggleBtn = document.getElementById('mute-toggle-btn');
+    const muteIcon = document.getElementById('mute-icon');
+
+    const cardFrame = document.getElementById('card-frame');
+    const videoEl = document.getElementById('camera-video');
+    const titleOcrBox = document.getElementById('title-ocr-box');
+    const statusPill = document.getElementById('status-pill');
+    const emptyState = document.getElementById('empty-state');
+    const mainCardImg = document.getElementById('main-card-img');
+    const castBadge = document.getElementById('cast-badge');
+    const clearCardBtn = document.getElementById('clear-card-btn');
+    const rulingsBtn = document.getElementById('rulings-btn');
+    const rulingsModal = document.getElementById('rulings-modal');
+    const rulingsTitle = document.getElementById('rulings-title');
+    const rulingsBody = document.getElementById('rulings-body');
+    const closeRulingsBtn = document.getElementById('close-rulings-btn');
+    const zoomSlider = document.getElementById('zoom-slider');
+    const zoomVal = document.getElementById('zoom-val');
+    const toastEl = document.getElementById('toast');
+
+    const historyStrip = document.getElementById('history-strip');
+    const tokenPrintBtn = document.getElementById('token-print-btn');
+    const lifeModal = document.getElementById('life-modal');
+    const closeLifeBtn = document.getElementById('close-life-btn');
+    const resetLifeBtn = document.getElementById('reset-life-btn');
+
+    const pairModal = document.getElementById('pair-modal');
+    const pairRoomInput = document.getElementById('pair-room-input');
+    const pairRandomBtn = document.getElementById('pair-random-btn');
+    const pairCancelBtn = document.getElementById('pair-cancel-btn');
+    const pairSaveBtn = document.getElementById('pair-save-btn');
+
+    const diffCanvas = document.getElementById('diff-canvas');
+    const diffCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
+    const cropCanvas = document.getElementById('crop-canvas');
+    const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+    // ----- App State -----
+    const PLAYER_META = {
+      A: {
+        label: 'P1',
+        border: 'border-blue-500',
+        badge: 'bg-blue-600/90 text-white',
+        header: 'bg-blue-600/20 text-blue-400 border-blue-500/40',
+        splashActive: 'bg-blue-600/20 border-blue-500 text-blue-300'
+      },
+      B: {
+        label: 'P2',
+        border: 'border-red-500',
+        badge: 'bg-red-600/90 text-white',
+        header: 'bg-red-600/20 text-red-400 border-red-500/40',
+        splashActive: 'bg-red-600/20 border-red-500 text-red-300'
+      },
+      C: {
+        label: 'P3',
+        border: 'border-emerald-500',
+        badge: 'bg-emerald-600/90 text-white',
+        header: 'bg-emerald-600/20 text-emerald-400 border-emerald-500/40',
+        splashActive: 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
+      },
+      D: {
+        label: 'P4',
+        border: 'border-amber-500',
+        badge: 'bg-amber-600/90 text-white',
+        header: 'bg-amber-600/20 text-amber-400 border-amber-500/40',
+        splashActive: 'bg-amber-600/20 border-amber-500 text-amber-300'
+      },
+    };
+
+    let roomCode = '';
+    let mySeat = 'A';
+    let splashSeatTemp = 'A';
+    let selectedSeatTemp = 'A';
+    let appStarted = false;
+
+    let lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
+    const defaultCmdDamage = () => ({
+      A: { B: 0, C: 0, D: 0 },
+      B: { A: 0, C: 0, D: 0 },
+      C: { A: 0, B: 0, D: 0 },
+      D: { A: 0, B: 0, C: 0 },
+    });
+    let cmdDamage = defaultCmdDamage();
+    let historyItems = [];
+    let muted = false;
+    let audioCtx = null;
+
+    let autoScanEnabled = true;
+    let ocrWorker = null;
+    let isMatching = false;
+    let prevFrameData = null;
+    let lastMotionTime = 0;
+    let lastScanTimestamp = 0;
+    let displayLockUntil = 0;
+    let cameraTrack = null;
+    let hasHardwareZoom = false;
+    let currentZoom = 1;
+
+    const DIFF_WIDTH = 64;
+    const DIFF_HEIGHT = 48;
+    const MOTION_THRESHOLD = 16;
+    const SETTLE_DURATION_MS = 180;
+    const SCAN_COOLDOWN_MS = 900;
+    const DISPLAY_HOLD_MS = 6000;
+    const ocrCache = new Map();
+    const rulingsCache = new Map();
+    let currentDisplayedCardName = null;
+
+    // Firebase Sync
+    let db = null;
+    let auth = null;
+    let currentUser = null;
+    let unsubRoom = null;
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'mtg-commander-sync';
+
+    // ----- Helpers -----
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+      }
+      return code;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      if (!toastEl) return;
+      toastEl.textContent = msg;
+      toastEl.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.add('opacity-0'), 2400);
+    }
+
+    function unlockAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playChime() {
+      if (muted || !audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(660, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(990, audioCtx.currentTime + 0.09);
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.22);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.24);
+      } catch {}
+    }
+
     function updateHeaderUI() {
       headerRoom.textContent = roomCode || '----';
       const meta = PLAYER_META[mySeat] || PLAYER_META.A;
@@ -91,34 +538,33 @@
       renderCommanderDamageUI();
       updateLifePermissionsUI();
     }
-<!-- ... existing code ... -->
-      btn.addEventListener('pointerup', () => {
-        clearTimeout(lifeHoldTimer);
-        if (!lifeDidHold) {
-          const p = btn.getAttribute('data-player');
-          if (p !== mySeat) {
-            showToast(`You can only change your own life (${PLAYER_META[mySeat].label})`);
-            return;
-          }
-          const delta = parseInt(btn.getAttribute('data-strip-delta'), 10);
-          lifeTotals[p] = (lifeTotals[p] || 40) + delta;
-          syncLifeTotals();
-        }
-      });
-<!-- ... existing code ... -->
-    document.querySelectorAll('[data-life-delta]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const p = btn.getAttribute('data-player');
-        if (p !== mySeat) {
-          showToast(`You can only change your own life (${PLAYER_META[mySeat].label})`);
-          return;
-        }
-        const delta = parseInt(btn.getAttribute('data-life-delta'), 10);
-        lifeTotals[p] = (lifeTotals[p] || 40) + delta;
-        syncLifeTotals();
-      });
-    });
-<!-- ... existing code ... -->
+
+    function renderCommanderDamageUI() {
+      const players = ['A', 'B', 'C', 'D'];
+      const pillColors = {
+        A: 'bg-blue-600/30 border-blue-400/60 text-blue-200',
+        B: 'bg-red-600/30 border-red-400/60 text-red-200',
+        C: 'bg-emerald-600/30 border-emerald-400/60 text-emerald-200',
+        D: 'bg-amber-600/30 border-amber-400/60 text-amber-200',
+      };
+      players.forEach((victim) => {
+        const row = document.getElementById(`cmd-row-${victim}`);
+        if (!row) return;
+        row.innerHTML = '';
+        const isMine = victim === mySeat;
+        players.filter((src) => src !== victim).forEach((src) => {
+          const dmg = (cmdDamage[victim] && cmdDamage[victim][src]) || 0;
+          const isLethal = dmg >= 21;
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.title = isMine
+            ? `Tap +1 dmg from ${PLAYER_META[src].label} (Right-click / Shift-click to -1)`
+            : `Only ${PLAYER_META[victim].label} can edit their damage`;
+          pill.className = `px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums transition ${
+            isLethal
+              ? 'bg-rose-600 border-rose-300 text-white animate-pulse'
+              : pillColors[src]
+          } ${isMine ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`;
           pill.textContent = `${PLAYER_META[src].label}:${dmg}`;
           pill.addEventListener('click', (e) => {
             unlockAudio();
@@ -150,4 +596,926 @@
         });
       });
     }
-<!-- ... existing code ... -->
+
+    function displayCard(entry, lockHold = false) {
+      if (!entry || !entry.imageUrl) return;
+      const meta = PLAYER_META[entry.seat] || PLAYER_META.A;
+      currentDisplayedCardName = entry.name || null;
+      mainCardImg.src = entry.imageUrl;
+      mainCardImg.alt = entry.name || 'Scanned Magic Card';
+      mainCardImg.classList.remove('hidden', 'card-pop');
+      void mainCardImg.offsetWidth;
+      mainCardImg.classList.add('card-pop');
+
+      castBadge.textContent = meta.label;
+      castBadge.className = `absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-xs font-bold shadow-lg backdrop-blur ${meta.badge}`;
+      castBadge.classList.remove('hidden');
+      clearCardBtn.classList.remove('hidden');
+      if (currentDisplayedCardName) {
+        rulingsBtn.classList.remove('hidden');
+      } else {
+        rulingsBtn.classList.add('hidden');
+      }
+
+      cardFrame.classList.remove('border-zinc-800', 'border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
+      cardFrame.classList.add(meta.border);
+
+      if (lockHold) {
+        displayLockUntil = Date.now() + DISPLAY_HOLD_MS;
+      }
+    }
+
+    function clearDisplayedCard() {
+      displayLockUntil = 0;
+      currentDisplayedCardName = null;
+      mainCardImg.classList.add('hidden');
+      mainCardImg.src = '';
+      castBadge.classList.add('hidden');
+      clearCardBtn.classList.add('hidden');
+      rulingsBtn.classList.add('hidden');
+      cardFrame.classList.remove('border-blue-500', 'border-red-500', 'border-emerald-500', 'border-amber-500');
+      cardFrame.classList.add('border-zinc-800');
+      statusPill.textContent = 'Align sideways title in yellow bar';
+    }
+
+    // Fetch and display official Scryfall Oracle Rulings for a card
+    async function openRulingsForCard(cardName) {
+      if (!cardName) return;
+      rulingsTitle.textContent = cardName;
+      rulingsBody.innerHTML = '<p class="text-zinc-400 text-xs">Loading official Oracle rulings…</p>';
+      rulingsModal.classList.remove('hidden');
+
+      const cacheKey = cardName.toLowerCase();
+      if (rulingsCache.has(cacheKey)) {
+        renderRulingsList(rulingsCache.get(cacheKey));
+        return;
+      }
+
+      try {
+        let cardResp = await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cardName)}`);
+        if (!cardResp.ok) {
+          cardResp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(cardName)}`);
+        }
+        if (!cardResp.ok) {
+          throw new Error('Could not find card on Scryfall.');
+        }
+        const cardData = await cardResp.json();
+        if (!cardData.rulings_uri) {
+          rulingsCache.set(cacheKey, []);
+          renderRulingsList([]);
+          return;
+        }
+
+        const rResp = await fetch(cardData.rulings_uri);
+        if (!rResp.ok) {
+          throw new Error('Failed to fetch rulings from Scryfall.');
+        }
+        const rData = await rResp.json();
+        const list = Array.isArray(rData.data) ? rData.data : [];
+        rulingsCache.set(cacheKey, list);
+        renderRulingsList(list);
+      } catch (err) {
+        rulingsBody.innerHTML = `<p class="text-rose-400 text-xs">Error: ${err.message}</p>`;
+      }
+    }
+
+    function renderRulingsList(rulings) {
+      if (!rulings || !rulings.length) {
+        rulingsBody.innerHTML = '<div class="rounded-xl bg-zinc-950/80 border border-zinc-800 p-4 text-center text-xs text-zinc-400">No official Oracle rulings for this card.</div>';
+        return;
+      }
+      rulingsBody.innerHTML = '';
+      rulings.forEach((r) => {
+        const card = document.createElement('div');
+        card.className = 'rounded-xl bg-zinc-950/80 border border-zinc-800 p-3 space-y-1.5';
+        const dateEl = document.createElement('div');
+        dateEl.className = 'text-[10px] font-mono font-bold text-amber-400';
+        dateEl.textContent = r.published_at || '';
+        const textEl = document.createElement('p');
+        textEl.className = 'text-xs leading-relaxed text-zinc-200';
+        textEl.textContent = r.comment || '';
+        card.appendChild(dateEl);
+        card.appendChild(textEl);
+        rulingsBody.appendChild(card);
+      });
+    }
+
+    function renderHistory() {
+      if (!historyItems.length) {
+        historyStrip.innerHTML = '<div class="text-xs text-zinc-500 px-2 whitespace-nowrap">Scanned cards appear here…</div>';
+        return;
+      }
+      historyStrip.innerHTML = '';
+      historyItems.slice(0, 20).forEach((item) => {
+        const meta = PLAYER_META[item.seat] || PLAYER_META.A;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.title = `${item.name || 'Card'} — Tap to view • Long-press for Oracle Rulings`;
+        btn.className = `relative shrink-0 h-14 aspect-[63/88] rounded-lg overflow-hidden border-2 ${meta.border} active:scale-95 transition`;
+        btn.innerHTML = `<img src="${item.imageUrl}" alt="${item.name || 'Card'}" class="w-full h-full object-cover" />`;
+
+        let histHoldTimer = null;
+        let histDidHold = false;
+        btn.addEventListener('pointerdown', () => {
+          unlockAudio();
+          histDidHold = false;
+          histHoldTimer = setTimeout(() => {
+            histDidHold = true;
+            if (item.name) openRulingsForCard(item.name);
+          }, 450);
+        });
+        btn.addEventListener('pointerup', () => {
+          clearTimeout(histHoldTimer);
+          if (!histDidHold) {
+            displayCard(item, true);
+          }
+        });
+        btn.addEventListener('pointercancel', () => clearTimeout(histHoldTimer));
+        btn.addEventListener('pointerleave', () => clearTimeout(histHoldTimer));
+
+        historyStrip.appendChild(btn);
+      });
+    }
+
+    async function broadcastCard(card) {
+      const entry = {
+        name: card.name,
+        imageUrl: card.imageUrl,
+        seat: mySeat,
+        ts: Date.now()
+      };
+      displayCard(entry, true);
+      playChime();
+      historyItems.unshift(entry);
+      renderHistory();
+
+      if (db && currentUser && roomCode) {
+        try {
+          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
+          await setDoc(roomRef, { lastCard: entry, lifeTotals }, { merge: true });
+          const histCol = collection(db, 'artifacts', appId, 'public', 'data', `room_${roomCode}_history`);
+          await addDoc(histCol, entry);
+        } catch (err) {
+          console.error('Broadcast error:', err);
+        }
+      }
+    }
+
+    async function syncLifeTotals() {
+      updateLifeUI();
+      if (db && currentUser && roomCode) {
+        try {
+          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
+          await setDoc(roomRef, { lifeTotals, cmdDamage }, { merge: true });
+        } catch (err) {
+          console.error('Life sync error:', err);
+        }
+      }
+    }
+
+    // ----- Camera & Continuous Autofocus -----
+    async function startCamera() {
+      try {
+        if (cameraTrack) {
+          cameraTrack.stop();
+          cameraTrack = null;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            resizeMode: 'none'
+          },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        emptyState.classList.add('hidden');
+        cameraTrack = stream.getVideoTracks()[0] || null;
+        if (cameraTrack && typeof cameraTrack.getCapabilities === 'function') {
+          const caps = cameraTrack.getCapabilities();
+          const adv = {};
+          if (caps.focusMode && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
+          if (caps.exposureMode && caps.exposureMode.includes('continuous')) adv.exposureMode = 'continuous';
+          if (caps.whiteBalanceMode && caps.whiteBalanceMode.includes('continuous')) adv.whiteBalanceMode = 'continuous';
+          if (Object.keys(adv).length) {
+            await cameraTrack.applyConstraints({ advanced: [adv] }).catch(() => {});
+          }
+
+          if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+            hasHardwareZoom = true;
+            zoomSlider.min = caps.zoom.min;
+            zoomSlider.max = Math.min(caps.zoom.max, 4);
+            zoomSlider.step = caps.zoom.step || 0.1;
+            const zMin = caps.zoom.min;
+            currentZoom = zMin;
+            zoomSlider.value = zMin;
+            zoomVal.textContent = `${Number(zMin).toFixed(1)}x`;
+            await cameraTrack.applyConstraints({ advanced: [{ zoom: zMin }] }).catch(() => {});
+          } else {
+            hasHardwareZoom = false;
+            zoomSlider.min = 1;
+            zoomSlider.max = 3;
+            zoomSlider.step = 0.1;
+            currentZoom = 1;
+            zoomSlider.value = 1;
+            zoomVal.textContent = '1.0x';
+          }
+        }
+        statusPill.textContent = 'Align sideways title in yellow bar';
+      } catch (err) {
+        console.warn('Camera error:', err);
+        emptyState.classList.remove('hidden');
+        statusPill.textContent = 'Camera unavailable';
+      }
+    }
+
+    zoomSlider.addEventListener('input', async (e) => {
+      e.stopPropagation();
+      const val = parseFloat(zoomSlider.value);
+      currentZoom = val;
+      zoomVal.textContent = `${val.toFixed(1)}x`;
+      if (hasHardwareZoom && cameraTrack) {
+        try {
+          await cameraTrack.applyConstraints({ advanced: [{ zoom: val }] });
+        } catch {}
+      } else {
+        videoEl.style.transform = val > 1 ? `scale(${val})` : '';
+        videoEl.style.transformOrigin = 'center center';
+      }
+    });
+    zoomSlider.addEventListener('click', (e) => e.stopPropagation());
+
+    // ----- Title OCR (90° CW) -----
+    async function initOcrWorker() {
+      if (ocrWorker || !window.Tesseract) return ocrWorker;
+      statusPill.textContent = 'Loading OCR…';
+      ocrWorker = await Tesseract.createWorker('eng');
+      await ocrWorker.setParameters({
+        tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,'- /",
+        tessedit_pageseg_mode: '7',
+      });
+      statusPill.textContent = 'Align sideways title in yellow bar';
+      return ocrWorker;
+    }
+
+    async function matchCardWithTitleOcr() {
+      if (!window.Tesseract) return null;
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+      if (!vw || !vh) return null;
+
+      await initOcrWorker();
+
+      const vRect = videoEl.getBoundingClientRect();
+      const tRect = titleOcrBox.getBoundingClientRect();
+      if (!tRect.width || !tRect.height) return null;
+
+      const dispScale = Math.min(vRect.width / vw, vRect.height / vh);
+      const dispW = vw * dispScale;
+      const dispH = vh * dispScale;
+      const offX = (vRect.width - dispW) / 2;
+      const offY = (vRect.height - dispH) / 2;
+
+      const z = hasHardwareZoom ? 1 : currentZoom;
+      const tx = (tRect.left - vRect.left - vRect.width / 2) / z + vRect.width / 2;
+      const ty = (tRect.top - vRect.top - vRect.height / 2) / z + vRect.height / 2;
+      const tw = tRect.width / z;
+      const th = tRect.height / z;
+
+      const sx = Math.max(0, (tx - offX) / dispScale);
+      const sy = Math.max(0, (ty - offY) / dispScale);
+      const sw = Math.min(vw - sx, tw / dispScale);
+      const sh = Math.min(vh - sy, th / dispScale);
+
+      const rawW = Math.round(sh);
+      const rawH = Math.round(sw);
+      const maxOcrW = 600;
+      const scale = rawW > maxOcrW ? maxOcrW / rawW : 1;
+      const outW = Math.max(1, Math.round(rawW * scale));
+      const outH = Math.max(1, Math.round(rawH * scale));
+      cropCanvas.width = outW;
+      cropCanvas.height = outH;
+      cropCtx.save();
+      cropCtx.translate(0, outH);
+      cropCtx.rotate(-Math.PI / 2);
+      cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, outH, outW);
+      cropCtx.restore();
+
+      const { data } = await ocrWorker.recognize(cropCanvas);
+      const rawText = (data.text || '').replace(/\s+/g, ' ').trim();
+      if (rawText.length < 3) return { name: null, ocrText: rawText };
+
+      const cacheKey = rawText.toLowerCase();
+      if (ocrCache.has(cacheKey)) {
+        return { ...ocrCache.get(cacheKey), ocrText: rawText };
+      }
+
+      const resp = await fetch(`https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(rawText)}`);
+      if (!resp.ok) return { name: null, ocrText: rawText };
+      const card = await resp.json();
+      const imageUrl =
+        (card.image_uris && card.image_uris.normal) ||
+        (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
+      if (!imageUrl) return { name: null, ocrText: rawText };
+      const result = { name: card.name, imageUrl, score: 1 };
+      ocrCache.set(cacheKey, result);
+      return { ...result, ocrText: rawText };
+    }
+
+    // ----- Auto-Scan Motion Loop -----
+    function startAutoScanLoop() {
+      diffCanvas.width = DIFF_WIDTH;
+      diffCanvas.height = DIFF_HEIGHT;
+
+      setInterval(async () => {
+        if (!autoScanEnabled || isMatching || !videoEl.videoWidth) return;
+
+        diffCtx.drawImage(videoEl, 0, 0, DIFF_WIDTH, DIFF_HEIGHT);
+        const pixels = diffCtx.getImageData(0, 0, DIFF_WIDTH, DIFF_HEIGHT).data;
+        const gray = new Uint8Array(DIFF_WIDTH * DIFF_HEIGHT);
+        for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+          gray[i] = (pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114) | 0;
+        }
+
+        if (!prevFrameData) {
+          prevFrameData = gray;
+          return;
+        }
+
+        let diffSum = 0;
+        for (let i = 0; i < gray.length; i++) {
+          diffSum += Math.abs(gray[i] - prevFrameData[i]);
+        }
+        const avgDiff = diffSum / gray.length;
+        prevFrameData = gray;
+
+        const now = Date.now();
+        if (now < displayLockUntil) {
+          return;
+        }
+
+        if (avgDiff > MOTION_THRESHOLD) {
+          lastMotionTime = now;
+          if (!mainCardImg.classList.contains('hidden')) {
+            clearDisplayedCard();
+          }
+          statusPill.textContent = 'Hold steady…';
+          return;
+        }
+
+        if (
+          now - lastMotionTime >= SETTLE_DURATION_MS &&
+          now - lastScanTimestamp >= SCAN_COOLDOWN_MS
+        ) {
+          isMatching = true;
+          statusPill.textContent = 'Reading title…';
+          try {
+            const match = await matchCardWithTitleOcr();
+            if (match && match.name) {
+              lastScanTimestamp = Date.now();
+              statusPill.textContent = `OCR: ${match.name}`;
+              await broadcastCard(match);
+            } else if (match) {
+              statusPill.textContent = match.ocrText ? `Read "${match.ocrText}" — no match` : 'Align title in yellow bar';
+            }
+          } catch (err) {
+            console.error('Scan error:', err);
+            statusPill.textContent = 'Scan error';
+          } finally {
+            isMatching = false;
+          }
+        }
+      }, 180);
+    }
+
+    // ----- Interactive 4-Player Life Bar (tap own seat -1/+1, long-press for full modal) -----
+    let lifeHoldTimer = null;
+    let lifeDidHold = false;
+    document.querySelectorAll('[data-strip-delta]').forEach((btn) => {
+      btn.addEventListener('pointerdown', () => {
+        unlockAudio();
+        lifeDidHold = false;
+        lifeHoldTimer = setTimeout(() => {
+          lifeDidHold = true;
+          lifeModal.classList.remove('hidden');
+        }, 450);
+      });
+      btn.addEventListener('pointerup', () => {
+        clearTimeout(lifeHoldTimer);
+        if (!lifeDidHold) {
+          const p = btn.getAttribute('data-player');
+          if (p !== mySeat) {
+            showToast(`You can only change your own life (${PLAYER_META[mySeat].label})`);
+            return;
+          }
+          const delta = parseInt(btn.getAttribute('data-strip-delta'), 10);
+          lifeTotals[p] = (lifeTotals[p] || 40) + delta;
+          syncLifeTotals();
+        }
+      });
+      btn.addEventListener('pointercancel', () => clearTimeout(lifeHoldTimer));
+      btn.addEventListener('pointerleave', () => clearTimeout(lifeHoldTimer));
+    });
+
+    // ----- Firebase Room Sync -----
+    function subscribeToRoom() {
+      if (!db || !currentUser || !roomCode) return;
+      if (unsubRoom) unsubRoom();
+
+      const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', `room_${roomCode}`);
+      unsubRoom = onSnapshot(roomRef, (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (data.lifeTotals) {
+          lifeTotals = { ...lifeTotals, ...data.lifeTotals };
+        }
+        if (data.cmdDamage) {
+          cmdDamage = { ...defaultCmdDamage(), ...data.cmdDamage };
+        }
+        if (data.lifeTotals || data.cmdDamage) {
+          updateLifeUI();
+        }
+        if (data.lastCard && data.lastCard.imageUrl) {
+          const isNew = !historyItems.length || historyItems[0].ts !== data.lastCard.ts;
+          if (isNew) {
+            historyItems.unshift(data.lastCard);
+            renderHistory();
+            displayCard(data.lastCard, true);
+          }
+        }
+      }, (err) => console.error('Room snapshot error:', err));
+
+      connDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0';
+    }
+
+    async function initFirebase() {
+      const OWN_FIREBASE_CONFIG = {
+        apiKey: "AIzaSyDIuobN934-fe9MMn-7BVZk6SJD5j5eCRI",
+        authDomain: "commanderlink-f0ee2.firebaseapp.com",
+        projectId: "commanderlink-f0ee2",
+        storageBucket: "commanderlink-f0ee2.firebasestorage.app",
+        messagingSenderId: "303512368677",
+        appId: "1:303512368677:web:9b960d4390bd6de4ec31cc"
+      };
+
+      let firebaseConfig = OWN_FIREBASE_CONFIG;
+      if (!firebaseConfig && typeof __firebase_config !== 'undefined') {
+        firebaseConfig = JSON.parse(__firebase_config);
+      }
+      if (!firebaseConfig) {
+        connDot.className = 'w-2.5 h-2.5 rounded-full bg-zinc-500 shrink-0';
+        connDot.title = 'Offline mode';
+        return;
+      }
+      try {
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          const cred = await signInWithCustomToken(auth, __initial_auth_token);
+          currentUser = cred.user;
+        } else {
+          const cred = await signInAnonymously(auth);
+          currentUser = cred.user;
+        }
+        subscribeToRoom();
+      } catch (err) {
+        console.warn('Firebase init skipped:', err);
+        connDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 shrink-0';
+      }
+    }
+
+    // ----- UI Event Listeners -----
+    autoScanBtn.addEventListener('click', () => {
+      unlockAudio();
+      autoScanEnabled = !autoScanEnabled;
+      autoScanBtn.textContent = autoScanEnabled ? 'Auto: ON' : 'Auto: OFF';
+      autoScanBtn.className = autoScanEnabled
+        ? 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-500/40 transition'
+        : 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700 transition';
+    });
+
+    muteToggleBtn.addEventListener('click', () => {
+      unlockAudio();
+      muted = !muted;
+      muteIcon.textContent = muted ? '🔇' : '🔊';
+    });
+
+    // Life Tracker Modal
+    closeLifeBtn.addEventListener('click', () => lifeModal.classList.add('hidden'));
+    resetLifeBtn.addEventListener('click', () => {
+      lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
+      cmdDamage = defaultCmdDamage();
+      syncLifeTotals();
+    });
+    document.querySelectorAll('[data-life-delta]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = btn.getAttribute('data-player');
+        if (p !== mySeat) {
+          showToast(`You can only change your own life (${PLAYER_META[mySeat].label})`);
+          return;
+        }
+        const delta = parseInt(btn.getAttribute('data-life-delta'), 10);
+        lifeTotals[p] = (lifeTotals[p] || 40) + delta;
+        syncLifeTotals();
+      });
+    });
+
+    // Room Pairing Modal (switching rooms after joining)
+    pairRandomBtn.addEventListener('click', () => {
+      pairRoomInput.value = generateRoomCode();
+    });
+    roomBtn.addEventListener('click', () => {
+      pairRoomInput.value = roomCode;
+      selectedSeatTemp = mySeat;
+      document.querySelectorAll('.seat-btn').forEach((b) => {
+        const active = b.getAttribute('data-seat') === selectedSeatTemp;
+        b.className = active
+          ? 'seat-btn py-2 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300'
+          : 'seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300';
+      });
+      pairModal.classList.remove('hidden');
+    });
+    document.querySelectorAll('.seat-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedSeatTemp = btn.getAttribute('data-seat');
+        document.querySelectorAll('.seat-btn').forEach((b) => {
+          const active = b.getAttribute('data-seat') === selectedSeatTemp;
+          b.className = active
+            ? 'seat-btn py-2 rounded-xl border text-xs font-bold bg-blue-600/20 border-blue-500 text-blue-300'
+            : 'seat-btn py-2 rounded-xl border text-xs font-bold bg-zinc-800 border-zinc-700 text-zinc-300';
+        });
+      });
+    });
+    pairCancelBtn.addEventListener('click', () => pairModal.classList.add('hidden'));
+    pairSaveBtn.addEventListener('click', () => {
+      const next = pairRoomInput.value.trim().toUpperCase();
+      if (next.length >= 2) roomCode = next;
+      mySeat = selectedSeatTemp;
+      updateHeaderUI();
+      updateLifeUI();
+      pairModal.classList.add('hidden');
+      subscribeToRoom();
+      showToast(`Joined Room ${roomCode} as ${PLAYER_META[mySeat].label}`);
+    });
+
+    // Dismiss displayed card early to return to camera guide
+    clearCardBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      clearDisplayedCard();
+    });
+
+    // Open Oracle Rulings for the currently displayed card
+    rulingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      if (currentDisplayedCardName) openRulingsForCard(currentDisplayedCardName);
+    });
+    closeRulingsBtn.addEventListener('click', () => rulingsModal.classList.add('hidden'));
+    rulingsModal.addEventListener('click', (e) => {
+      if (e.target === rulingsModal) rulingsModal.classList.add('hidden');
+    });
+
+    // ----- Netum NT-861 Bluetooth Thermal Printer + Voice Token Print -----
+    let btPrinterDevice = null;
+    let btPrinterChar = null;
+    let tokenHoldTimer = null;
+    let tokenDidHold = false;
+
+    const BLE_PRINTER_SERVICES = [
+      '000018f0-0000-1000-8000-00805f9b34fb',
+      'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+      '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+      '0000ff00-0000-1000-8000-00805f9b34fb',
+      '0000ae30-0000-1000-8000-00805f9b34fb',
+    ];
+
+    async function connectBtPrinter() {
+      if (!navigator.bluetooth) {
+        showToast('Web Bluetooth not supported (use Chrome on Android/Desktop)');
+        return false;
+      }
+      try {
+        showToast('Select your Netum NT-861…');
+        btPrinterDevice = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: BLE_PRINTER_SERVICES,
+        });
+        const server = await btPrinterDevice.gatt.connect();
+        const services = await server.getPrimaryServices();
+        btPrinterChar = null;
+        for (const svc of services) {
+          const chars = await svc.getCharacteristics();
+          for (const ch of chars) {
+            if (ch.properties.write || ch.properties.writeWithoutResponse) {
+              btPrinterChar = ch;
+              break;
+            }
+          }
+          if (btPrinterChar) break;
+        }
+        if (!btPrinterChar) {
+          throw new Error('No writable Bluetooth characteristic found');
+        }
+        tokenPrintBtn.classList.remove('bg-purple-700/80', 'border-purple-500/60');
+        tokenPrintBtn.classList.add('bg-emerald-700', 'border-emerald-400');
+        showToast(`Connected: ${btPrinterDevice.name || 'NT-861'}`);
+        return true;
+      } catch (err) {
+        console.warn('BT connect error:', err);
+        showToast(err.name === 'NotFoundError' ? 'Pairing cancelled' : `BT error: ${err.message}`);
+        return false;
+      }
+    }
+
+    async function sendEscPosBytes(bytes) {
+      if (!btPrinterChar) return;
+      const chunkSize = 100;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        const chunk = bytes.slice(i, i + chunkSize);
+        if (btPrinterChar.properties.write) {
+          await btPrinterChar.writeValue(chunk);
+        } else {
+          await btPrinterChar.writeValueWithoutResponse(chunk);
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      }
+    }
+
+    async function printImageCardSize(imgUrl, label) {
+      if (!btPrinterChar) {
+        const ok = await connectBtPrinter();
+        if (!ok) return;
+      }
+      showToast(`Printing ${label}…`);
+
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not load token image'));
+        el.src = imgUrl;
+      });
+
+      const targetW = 504;
+      const targetH = Math.round(targetW * (88 / 63));
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = targetW;
+      pCanvas.height = targetH;
+      const pCtx = pCanvas.getContext('2d');
+      pCtx.fillStyle = '#FFFFFF';
+      pCtx.fillRect(0, 0, targetW, targetH);
+      pCtx.drawImage(img, 0, 0, targetW, targetH);
+
+      const imgData = pCtx.getImageData(0, 0, targetW, targetH);
+      const d = imgData.data;
+      const gray = new Float32Array(targetW * targetH);
+      for (let i = 0; i < gray.length; i++) {
+        const p = i * 4;
+        gray[i] = d[p] * 0.299 + d[p + 1] * 0.587 + d[p + 2] * 0.114;
+      }
+      for (let y = 0; y < targetH; y++) {
+        for (let x = 0; x < targetW; x++) {
+          const idx = y * targetW + x;
+          const oldVal = gray[idx];
+          const newVal = oldVal < 128 ? 0 : 255;
+          const err = oldVal - newVal;
+          gray[idx] = newVal;
+          if (x + 1 < targetW) gray[idx + 1] += err * (7 / 16);
+          if (y + 1 < targetH) {
+            if (x > 0) gray[idx + targetW - 1] += err * (3 / 16);
+            gray[idx + targetW] += err * (5 / 16);
+            if (x + 1 < targetW) gray[idx + targetW + 1] += err * (1 / 16);
+          }
+        }
+      }
+
+      await sendEscPosBytes(new Uint8Array([0x1b, 0x40, 0x1b, 0x61, 0x01]));
+
+      const widthBytes = targetW / 8;
+      const xL = widthBytes & 0xff;
+      const xH = (widthBytes >> 8) & 0xff;
+      const bandHeight = 24;
+
+      for (let y0 = 0; y0 < targetH; y0 += bandHeight) {
+        const h = Math.min(bandHeight, targetH - y0);
+        const yL = h & 0xff;
+        const yH = (h >> 8) & 0xff;
+        const band = new Uint8Array(8 + widthBytes * h);
+        band.set([0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH], 0);
+        for (let row = 0; row < h; row++) {
+          const y = y0 + row;
+          for (let bx = 0; bx < widthBytes; bx++) {
+            let byte = 0;
+            for (let bit = 0; bit < 8; bit++) {
+              const x = bx * 8 + bit;
+              if (gray[y * targetW + x] === 0) byte |= 0x80 >> bit;
+            }
+            band[8 + row * widthBytes + bx] = byte;
+          }
+        }
+        await sendEscPosBytes(band);
+      }
+
+      await new Promise((r) => setTimeout(r, 250));
+      await sendEscPosBytes(new Uint8Array([0x0a, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00]));
+      showToast(`Printed ${label}!`);
+    }
+
+    async function fetchAndPrintTokenByName(spoken) {
+      const clean = spoken.trim();
+      if (!clean) return;
+      showToast(`Looking up "${clean}"…`);
+      try {
+        let text = clean.toLowerCase();
+        const wordNums = { zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10' };
+        Object.entries(wordNums).forEach(([w, n]) => {
+          text = text.replace(new RegExp(`\\b${w}\\b`, 'g'), n);
+        });
+
+        const parts = ['t:token'];
+
+        let ptMatch = text.match(/\b(\d+)\s*(?:\/|by|-|\s)\s*(\d+)\b/);
+        if (ptMatch) {
+          parts.push(`pow=${ptMatch[1]}`, `tou=${ptMatch[2]}`);
+          text = text.replace(ptMatch[0], ' ');
+        } else {
+          const compactPt = text.match(/\b([1-9])\1\b/);
+          if (compactPt) {
+            parts.push(`pow=${compactPt[1]}`, `tou=${compactPt[1]}`);
+            text = text.replace(compactPt[0], ' ');
+          }
+        }
+
+        const keywords = [
+          'first strike', 'double strike', 'flying', 'lifelink', 'vigilance',
+          'trample', 'haste', 'deathtouch', 'menace', 'reach', 'hexproof',
+          'indestructible', 'defender', 'flash'
+        ];
+        keywords.forEach((kw) => {
+          const re = new RegExp(`\\b${kw}\\b`, 'i');
+          if (re.test(text)) {
+            parts.push(`kw:"${kw}"`);
+            text = text.replace(re, ' ');
+          }
+        });
+
+        const colors = { white: 'w', blue: 'u', black: 'b', red: 'r', green: 'g', colorless: 'c' };
+        Object.entries(colors).forEach(([name, code]) => {
+          const re = new RegExp(`\\b${name}\\b`, 'i');
+          if (re.test(text)) {
+            parts.push(`c=${code}`);
+            text = text.replace(re, ' ');
+          }
+        });
+
+        const remainder = text.replace(/\btoken\b/g, ' ').replace(/\s+/g, ' ').trim();
+        if (remainder) parts.push(remainder);
+
+        const smartQuery = parts.join(' ');
+        let card = null;
+
+        const smartResp = await fetch(
+          `https://api.scryfall.com/cards/search?q=${encodeURIComponent(smartQuery)}`
+        );
+        if (smartResp.ok) {
+          const smartData = await smartResp.json();
+          if (smartData.data && smartData.data.length) card = smartData.data[0];
+        }
+
+        if (!card && remainder) {
+          const tokResp = await fetch(
+            `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`t:token ${remainder}`)}`
+          );
+          if (tokResp.ok) {
+            const tokData = await tokResp.json();
+            if (tokData.data && tokData.data.length) card = tokData.data[0];
+          }
+        }
+
+        if (!card) {
+          const fuzzResp = await fetch(
+            `https://api.scryfall.com/cards/named?fuzzy=${encodeURIComponent(clean)}`
+          );
+          if (fuzzResp.ok) card = await fuzzResp.json();
+        }
+        if (!card) throw new Error(`No token found for "${clean}"`);
+
+        const imgUrl =
+          (card.image_uris && card.image_uris.normal) ||
+          (card.card_faces && card.card_faces[0].image_uris && card.card_faces[0].image_uris.normal);
+        if (!imgUrl) throw new Error('No image available');
+
+        await printImageCardSize(imgUrl, card.name);
+      } catch (err) {
+        showToast(err.message || 'Token print failed');
+      }
+    }
+
+    function startVoiceTokenPrint() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast('Voice recognition not supported in this browser');
+        return;
+      }
+      const rec = new SpeechRec();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+
+      tokenPrintBtn.textContent = '🎤 Listening…';
+      tokenPrintBtn.classList.add('animate-pulse');
+      showToast('Say a token name (e.g. "Treasure")…');
+
+      rec.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        fetchAndPrintTokenByName(transcript);
+      };
+      rec.onerror = () => showToast('Could not hear token name');
+      rec.onend = () => {
+        tokenPrintBtn.textContent = '🖨️ Token';
+        tokenPrintBtn.classList.remove('animate-pulse');
+      };
+      rec.start();
+    }
+
+    const onTokenPressStart = () => {
+      unlockAudio();
+      tokenDidHold = false;
+      tokenHoldTimer = setTimeout(() => {
+        tokenDidHold = true;
+        startVoiceTokenPrint();
+      }, 450);
+    };
+    const onTokenPressEnd = () => {
+      clearTimeout(tokenHoldTimer);
+      if (!tokenDidHold) {
+        connectBtPrinter();
+      }
+    };
+
+    tokenPrintBtn.addEventListener('pointerdown', onTokenPressStart);
+    tokenPrintBtn.addEventListener('pointerup', onTokenPressEnd);
+    tokenPrintBtn.addEventListener('pointercancel', () => clearTimeout(tokenHoldTimer));
+
+    // ----- Splash Screen Events -----
+    function refreshSplashSeatButtons() {
+      document.querySelectorAll('.splash-seat-btn').forEach((b) => {
+        const seat = b.getAttribute('data-splash-seat');
+        const active = seat === splashSeatTemp;
+        b.className = active
+          ? `splash-seat-btn py-3 rounded-2xl border-2 text-sm font-bold transition ${PLAYER_META[seat].splashActive}`
+          : 'splash-seat-btn py-3 rounded-2xl border-2 text-sm font-bold bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-600 transition';
+      });
+    }
+
+    splashRandomBtn.addEventListener('click', () => {
+      splashRoomInput.value = generateRoomCode();
+      splashError.classList.add('hidden');
+    });
+
+    document.querySelectorAll('.splash-seat-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        splashSeatTemp = btn.getAttribute('data-splash-seat');
+        refreshSplashSeatButtons();
+      });
+    });
+
+    splashJoinBtn.addEventListener('click', () => {
+      unlockAudio();
+      const entered = splashRoomInput.value.trim().toUpperCase();
+      if (entered.length < 2) {
+        splashError.classList.remove('hidden');
+        splashRoomInput.focus();
+        return;
+      }
+      splashError.classList.add('hidden');
+      roomCode = entered;
+      mySeat = splashSeatTemp;
+      splashScreen.classList.add('hidden');
+      updateHeaderUI();
+      updateLifeUI();
+      if (!appStarted) {
+        appStarted = true;
+        startCamera();
+        initOcrWorker().catch(() => {});
+        startAutoScanLoop();
+        initFirebase();
+      } else {
+        subscribeToRoom();
+      }
+      showToast(`Joined Room ${roomCode} as ${PLAYER_META[mySeat].label}`);
+    });
+
+    // ----- Init -----
+    window.addEventListener('DOMContentLoaded', () => {
+      updateHeaderUI();
+      updateLifeUI();
+      renderHistory();
+      refreshSplashSeatButtons();
+    });
+  </script>
+</body>
+</html>
