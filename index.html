@@ -141,15 +141,27 @@
         ⚖️ Rulings
       </button>
 
-      <!-- Camera / Guide Zoom Slider -->
-      <div id="zoom-ctrl" class="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 backdrop-blur">
-        <button id="cam-switch-btn" type="button" class="px-1.5 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600/80 text-[10px] font-bold text-amber-300 transition" title="Switch Rear Lens (e.g. 50MP Main vs Ultra-Wide)">
-          Lens 1
-        </button>
-        <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Zoom</span>
-        <input id="zoom-slider" type="range" min="1" max="3" step="0.1" value="1"
-          class="w-20 accent-blue-400 cursor-pointer" />
-        <span id="zoom-val" class="text-[10px] font-mono text-zinc-200 w-7 text-right">1.0x</span>
+      <!-- Camera / Guide Zoom & Focus Controls -->
+      <div id="zoom-ctrl" class="absolute top-3 right-3 z-30 flex flex-col items-end gap-1.5 px-2.5 py-1.5 rounded-2xl bg-zinc-950/80 border border-zinc-700/80 backdrop-blur">
+        <div class="flex items-center gap-1.5">
+          <button id="cam-switch-btn" type="button" class="px-1.5 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600/80 text-[10px] font-bold text-amber-300 transition" title="Switch Rear Lens (e.g. 50MP Main vs Ultra-Wide)">
+            Lens 1
+          </button>
+          <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Zoom</span>
+          <input id="zoom-slider" type="range" min="1" max="3" step="0.1" value="1"
+            class="w-20 accent-blue-400 cursor-pointer" />
+          <span id="zoom-val" class="text-[10px] font-mono text-zinc-200 w-7 text-right">1.0x</span>
+        </div>
+        <!-- Manual Focus Control (auto-shown/enabled when camera supports focusDistance) -->
+        <div id="focus-ctrl-row" class="hidden flex items-center gap-1.5">
+          <button id="focus-mode-btn" type="button" class="px-1.5 py-0.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-[10px] font-bold text-emerald-300 transition" title="Toggle Auto vs Manual Focus">
+            AF
+          </button>
+          <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Focus</span>
+          <input id="focus-slider" type="range" min="0" max="1" step="0.01" value="0.5"
+            class="w-20 accent-amber-400 cursor-pointer" />
+          <span id="focus-val" class="text-[10px] font-mono text-zinc-200 w-7 text-right">Auto</span>
+        </div>
       </div>
     </div>
   </main>
@@ -360,6 +372,10 @@
     const camSwitchBtn = document.getElementById('cam-switch-btn');
     const zoomSlider = document.getElementById('zoom-slider');
     const zoomVal = document.getElementById('zoom-val');
+    const focusCtrlRow = document.getElementById('focus-ctrl-row');
+    const focusModeBtn = document.getElementById('focus-mode-btn');
+    const focusSlider = document.getElementById('focus-slider');
+    const focusVal = document.getElementById('focus-val');
     const toastEl = document.getElementById('toast');
 
     const historyStrip = document.getElementById('history-strip');
@@ -416,8 +432,8 @@
     let currentCamIdx = 0;
     let hasHardwareZoom = false;
     let currentZoom = 1;
-
-    const DIFF_WIDTH = 64;
+    let hasManualFocus = false;
+    let isManualFocus = false;
     const DIFF_HEIGHT = 48;
     const MOTION_THRESHOLD = 16;
     const SETTLE_DURATION_MS = 180;
@@ -830,6 +846,35 @@
             zoomSlider.value = 1;
             zoomVal.textContent = '1.0x';
           }
+
+          // Configure manual focus slider if the active lens exposes focusDistance
+          if (
+            caps.focusMode &&
+            caps.focusMode.includes('manual') &&
+            caps.focusDistance &&
+            typeof caps.focusDistance.min === 'number' &&
+            typeof caps.focusDistance.max === 'number'
+          ) {
+            hasManualFocus = true;
+            isManualFocus = false;
+            focusSlider.min = caps.focusDistance.min;
+            focusSlider.max = caps.focusDistance.max;
+            focusSlider.step = caps.focusDistance.step || 0.01;
+            const currentSettings = cameraTrack.getSettings ? cameraTrack.getSettings() : {};
+            const initDist =
+              typeof currentSettings.focusDistance === 'number'
+                ? currentSettings.focusDistance
+                : (caps.focusDistance.min + caps.focusDistance.max) / 2;
+            focusSlider.value = initDist;
+            focusVal.textContent = 'Auto';
+            focusModeBtn.textContent = 'AF';
+            focusModeBtn.className = 'px-1.5 py-0.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-[10px] font-bold text-emerald-300 transition';
+            focusCtrlRow.classList.remove('hidden');
+          } else {
+            hasManualFocus = false;
+            isManualFocus = false;
+            focusCtrlRow.classList.add('hidden');
+          }
         }
         statusPill.textContent = 'Align sideways title in yellow bar';
       } catch (err) {
@@ -867,6 +912,51 @@
       }
     });
     zoomSlider.addEventListener('click', (e) => e.stopPropagation());
+
+    // Manual Focus toggle (AF / MF) and slider
+    focusModeBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!hasManualFocus || !cameraTrack) return;
+      isManualFocus = !isManualFocus;
+      if (isManualFocus) {
+        const dist = parseFloat(focusSlider.value);
+        focusModeBtn.textContent = 'MF';
+        focusModeBtn.className = 'px-1.5 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-[10px] font-bold text-amber-300 transition';
+        focusVal.textContent = dist.toFixed(2);
+        try {
+          await cameraTrack.applyConstraints({
+            advanced: [{ focusMode: 'manual', focusDistance: dist }]
+          });
+          showToast('Manual focus ON');
+        } catch {}
+      } else {
+        focusModeBtn.textContent = 'AF';
+        focusModeBtn.className = 'px-1.5 py-0.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-[10px] font-bold text-emerald-300 transition';
+        focusVal.textContent = 'Auto';
+        try {
+          await cameraTrack.applyConstraints({
+            advanced: [{ focusMode: 'continuous' }]
+          });
+          showToast('Autofocus ON');
+        } catch {}
+      }
+    });
+
+    focusSlider.addEventListener('input', async (e) => {
+      e.stopPropagation();
+      if (!hasManualFocus || !cameraTrack) return;
+      const dist = parseFloat(focusSlider.value);
+      isManualFocus = true;
+      focusModeBtn.textContent = 'MF';
+      focusModeBtn.className = 'px-1.5 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-[10px] font-bold text-amber-300 transition';
+      focusVal.textContent = dist.toFixed(2);
+      try {
+        await cameraTrack.applyConstraints({
+          advanced: [{ focusMode: 'manual', focusDistance: dist }]
+        });
+      } catch {}
+    });
+    focusSlider.addEventListener('click', (e) => e.stopPropagation());
 
     // ----- Title OCR (90° CW) -----
     async function initOcrWorker() {
