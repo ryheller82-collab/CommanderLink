@@ -143,6 +143,9 @@
 
       <!-- Camera / Guide Zoom Slider -->
       <div id="zoom-ctrl" class="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-950/80 border border-zinc-700/80 backdrop-blur">
+        <button id="cam-switch-btn" type="button" class="px-1.5 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600/80 text-[10px] font-bold text-amber-300 transition" title="Switch Rear Lens (e.g. 50MP Main vs Ultra-Wide)">
+          Lens 1
+        </button>
         <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Zoom</span>
         <input id="zoom-slider" type="range" min="1" max="3" step="0.1" value="1"
           class="w-20 accent-blue-400 cursor-pointer" />
@@ -354,6 +357,7 @@
     const rulingsTitle = document.getElementById('rulings-title');
     const rulingsBody = document.getElementById('rulings-body');
     const closeRulingsBtn = document.getElementById('close-rulings-btn');
+    const camSwitchBtn = document.getElementById('cam-switch-btn');
     const zoomSlider = document.getElementById('zoom-slider');
     const zoomVal = document.getElementById('zoom-val');
     const toastEl = document.getElementById('toast');
@@ -377,34 +381,10 @@
 
     // ----- App State -----
     const PLAYER_META = {
-      A: {
-        label: 'P1',
-        border: 'border-blue-500',
-        badge: 'bg-blue-600/90 text-white',
-        header: 'bg-blue-600/20 text-blue-400 border-blue-500/40',
-        splashActive: 'bg-blue-600/20 border-blue-500 text-blue-300'
-      },
-      B: {
-        label: 'P2',
-        border: 'border-red-500',
-        badge: 'bg-red-600/90 text-white',
-        header: 'bg-red-600/20 text-red-400 border-red-500/40',
-        splashActive: 'bg-red-600/20 border-red-500 text-red-300'
-      },
-      C: {
-        label: 'P3',
-        border: 'border-emerald-500',
-        badge: 'bg-emerald-600/90 text-white',
-        header: 'bg-emerald-600/20 text-emerald-400 border-emerald-500/40',
-        splashActive: 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
-      },
-      D: {
-        label: 'P4',
-        border: 'border-amber-500',
-        badge: 'bg-amber-600/90 text-white',
-        header: 'bg-amber-600/20 text-amber-400 border-amber-500/40',
-        splashActive: 'bg-amber-600/20 border-amber-500 text-amber-300'
-      },
+      A: { label: 'P1', border: 'border-blue-500', badge: 'bg-blue-600/90 text-white', header: 'bg-blue-600/20 text-blue-400 border-blue-500/40', splashActive: 'bg-blue-600/20 border-blue-500 text-blue-300' },
+      B: { label: 'P2', border: 'border-red-500', badge: 'bg-red-600/90 text-white', header: 'bg-red-600/20 text-red-400 border-red-500/40', splashActive: 'bg-red-600/20 border-red-500 text-red-300' },
+      C: { label: 'P3', border: 'border-emerald-500', badge: 'bg-emerald-600/90 text-white', header: 'bg-emerald-600/20 text-emerald-400 border-emerald-500/40', splashActive: 'bg-emerald-600/20 border-emerald-500 text-emerald-300' },
+      D: { label: 'P4', border: 'border-amber-500', badge: 'bg-amber-600/90 text-white', header: 'bg-amber-600/20 text-amber-400 border-amber-500/40', splashActive: 'bg-amber-600/20 border-amber-500 text-amber-300' },
     };
 
     let roomCode = '';
@@ -412,7 +392,6 @@
     let splashSeatTemp = 'A';
     let selectedSeatTemp = 'A';
     let appStarted = false;
-
     let lifeTotals = { A: 40, B: 40, C: 40, D: 40 };
     const defaultCmdDamage = () => ({
       A: { B: 0, C: 0, D: 0 },
@@ -433,6 +412,8 @@
     let lastScanTimestamp = 0;
     let displayLockUntil = 0;
     let cameraTrack = null;
+    let rearCameras = [];
+    let currentCamIdx = 0;
     let hasHardwareZoom = false;
     let currentZoom = 1;
 
@@ -504,27 +485,6 @@
       const meta = PLAYER_META[mySeat] || PLAYER_META.A;
       headerSide.textContent = meta.label;
       headerSide.className = `px-2 py-0.5 rounded-lg text-[11px] font-bold uppercase tracking-wider border ${meta.header}`;
-      updateLifePermissionsUI();
-    }
-
-    function updateLifePermissionsUI() {
-      // Visually lock other players' life cards in the bottom strip
-      document.querySelectorAll('[data-life-card]').forEach((card) => {
-        const p = card.getAttribute('data-life-card');
-        const isMine = p === mySeat;
-        card.classList.toggle('opacity-55', !isMine);
-        card.classList.toggle('ring-2', isMine);
-        card.classList.toggle('ring-white/70', isMine);
-        card.querySelectorAll('[data-strip-delta]').forEach((b) => {
-          b.classList.toggle('invisible', !isMine);
-        });
-      });
-
-      // Visually lock other players' ±1 / ±5 buttons in the full-screen modal
-      document.querySelectorAll('[data-life-delta]').forEach((btn) => {
-        const p = btn.getAttribute('data-player');
-        btn.disabled = p !== mySeat;
-      });
     }
 
     function updateLifeUI() {
@@ -534,9 +494,19 @@
         const m = document.getElementById(`modal-life-${p}`);
         if (s) s.textContent = String(val);
         if (m) m.textContent = String(val);
+
+        const isMine = p === mySeat;
+        const card = document.querySelector(`[data-life-card="${p}"]`);
+        if (card) {
+          card.classList.toggle('ring-2', isMine);
+          card.classList.toggle('ring-white/70', isMine);
+          card.classList.toggle('opacity-55', !isMine);
+        }
+        document.querySelectorAll(`[data-life-delta][data-player="${p}"]`).forEach((b) => {
+          b.disabled = !isMine;
+        });
       });
       renderCommanderDamageUI();
-      updateLifePermissionsUI();
     }
 
     function renderCommanderDamageUI() {
@@ -557,21 +527,19 @@
           const isLethal = dmg >= 21;
           const pill = document.createElement('button');
           pill.type = 'button';
+          pill.disabled = !isMine;
           pill.title = isMine
             ? `Tap +1 dmg from ${PLAYER_META[src].label} (Right-click / Shift-click to -1)`
-            : `Only ${PLAYER_META[victim].label} can edit their damage`;
-          pill.className = `px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums transition ${
+            : `Only ${PLAYER_META[victim].label} can edit their own commander damage`;
+          pill.className = `px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums active:scale-95 transition disabled:opacity-40 disabled:cursor-not-allowed ${
             isLethal
               ? 'bg-rose-600 border-rose-300 text-white animate-pulse'
               : pillColors[src]
-          } ${isMine ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`;
+          }`;
           pill.textContent = `${PLAYER_META[src].label}:${dmg}`;
           pill.addEventListener('click', (e) => {
+            if (!isMine) return;
             unlockAudio();
-            if (victim !== mySeat) {
-              showToast(`Only ${PLAYER_META[victim].label} can edit their damage`);
-              return;
-            }
             const delta = e.shiftKey ? -1 : 1;
             const cur = (cmdDamage[victim] && cmdDamage[victim][src]) || 0;
             const next = Math.max(0, cur + delta);
@@ -584,8 +552,8 @@
           });
           pill.addEventListener('contextmenu', (e) => {
             e.preventDefault();
+            if (!isMine) return;
             unlockAudio();
-            if (victim !== mySeat) return;
             const cur = (cmdDamage[victim] && cmdDamage[victim][src]) || 0;
             if (cur <= 0) return;
             cmdDamage[victim][src] = cur - 1;
@@ -638,7 +606,6 @@
       statusPill.textContent = 'Align sideways title in yellow bar';
     }
 
-    // Fetch and display official Scryfall Oracle Rulings for a card
     async function openRulingsForCard(cardName) {
       if (!cardName) return;
       rulingsTitle.textContent = cardName;
@@ -773,25 +740,67 @@
       }
     }
 
-    // ----- Camera & Continuous Autofocus -----
-    async function startCamera() {
+    // ----- Camera, Lens Switcher & Continuous Autofocus -----
+    async function enumerateRearCameras() {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+        const backs = videoInputs.filter((d) => /back|rear|environment/i.test(d.label));
+        rearCameras = backs.length ? backs : videoInputs;
+        const mainIdx = rearCameras.findIndex((d) => {
+          const l = (d.label || '').toLowerCase();
+          return l.includes('0') && !l.includes('wide') && !l.includes('macro');
+        });
+        if (mainIdx >= 0) currentCamIdx = mainIdx;
+      } catch {}
+    }
+
+    function updateCamSwitchLabel() {
+      if (!camSwitchBtn) return;
+      camSwitchBtn.textContent = rearCameras.length > 1
+        ? `Lens ${currentCamIdx + 1}/${rearCameras.length}`
+        : 'Lens 1';
+    }
+
+    async function startCamera(preferredDeviceId = null) {
       try {
         if (cameraTrack) {
           cameraTrack.stop();
           cameraTrack = null;
         }
+        const videoConstraints = preferredDeviceId
+          ? {
+              deviceId: { exact: preferredDeviceId },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              resizeMode: 'none'
+            }
+          : {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              resizeMode: 'none'
+            };
+
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            resizeMode: 'none'
-          },
+          video: videoConstraints,
           audio: false
         });
         videoEl.srcObject = stream;
         emptyState.classList.add('hidden');
         cameraTrack = stream.getVideoTracks()[0] || null;
+
+        // Populate rear camera list once permission is granted
+        if (!rearCameras.length) {
+          await enumerateRearCameras();
+          if (cameraTrack && cameraTrack.getSettings) {
+            const activeId = cameraTrack.getSettings().deviceId;
+            const foundIdx = rearCameras.findIndex((d) => d.deviceId === activeId);
+            if (foundIdx >= 0) currentCamIdx = foundIdx;
+          }
+        }
+        updateCamSwitchLabel();
+
         if (cameraTrack && typeof cameraTrack.getCapabilities === 'function') {
           const caps = cameraTrack.getCapabilities();
           const adv = {};
@@ -830,6 +839,19 @@
       }
     }
 
+    camSwitchBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      unlockAudio();
+      if (rearCameras.length <= 1) {
+        showToast('Only 1 rear lens exposed by browser');
+        return;
+      }
+      currentCamIdx = (currentCamIdx + 1) % rearCameras.length;
+      const next = rearCameras[currentCamIdx];
+      updateCamSwitchLabel();
+      showToast(`Switching to ${next.label || `Lens ${currentCamIdx + 1}`}`);
+      startCamera(next.deviceId);
+    });
     zoomSlider.addEventListener('input', async (e) => {
       e.stopPropagation();
       const val = parseFloat(zoomSlider.value);
